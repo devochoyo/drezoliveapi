@@ -15,16 +15,29 @@ from services import realtime_service  # noqa: E402
 from services.api_service import ApiError, error_response  # noqa: E402
 
 
+def normalize_database_url(url):
+    """Make sure SQLAlchemy uses the psycopg (v3) driver.
+
+    Hosts like Render/Heroku give "postgres://" or "postgresql://".
+    SQLAlchemy needs "postgresql+psycopg://" to use psycopg v3, which is
+    the driver that has wheels for newer Python versions (3.13/3.14).
+    URLs that already name a driver (e.g. postgresql+psycopg://) are kept.
+    """
+    if url.startswith("postgres://"):
+        return url.replace("postgres://", "postgresql+psycopg://", 1)
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return url
+
+
 def create_app():
     app = Flask(__name__)
 
     # --- Required settings -------------------------------------------------
-    database_url = os.environ.get("DATABASE_URL", "")
+    database_url = os.environ.get("DATABASE_URL", "").strip()
     if not database_url:
         raise RuntimeError("DATABASE_URL is missing. Add it to your .env file.")
-    # Some hosts still give "postgres://", SQLAlchemy needs "postgresql://"
-    if database_url.startswith("postgres://"):
-        database_url = database_url.replace("postgres://", "postgresql://", 1)
+    database_url = normalize_database_url(database_url)
 
     secret_key = os.environ.get("SECRET_KEY")
     jwt_secret_key = os.environ.get("JWT_SECRET_KEY")
