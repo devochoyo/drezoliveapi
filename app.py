@@ -1,0 +1,120 @@
+"""Application entry point: creates and configures the Flask app."""
+import os
+from datetime import timedelta
+
+from dotenv import load_dotenv
+
+# Load the root .env file before anything reads os.environ
+load_dotenv()
+
+from flask import Flask  # noqa: E402
+from werkzeug.exceptions import HTTPException  # noqa: E402
+
+from extensions import db, jwt, migrate, socketio  # noqa: E402
+from services import realtime_service  # noqa: E402
+from services.api_service import ApiError, error_response  # noqa: E402
+
+
+def create_app():
+    app = Flask(__name__)
+
+    # --- Required settings -------------------------------------------------
+    database_url = os.environ.get("DATABASE_URL", "")
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is missing. Add it to your .env file.")
+    # Some hosts still give "postgres://", SQLAlchemy needs "postgresql://"
+    if database_url.startswith("postgres://"):
+        database_url = database_url.replace("postgres://", "postgresql://", 1)
+
+    secret_key = os.environ.get("SECRET_KEY")
+    jwt_secret_key = os.environ.get("JWT_SECRET_KEY")
+    if not secret_key or not jwt_secret_key:
+        raise RuntimeError("SECRET_KEY and JWT_SECRET_KEY must be set in your .env file.")
+
+    # --- Flask / SQLAlchemy / JWT configuration ----------------------------
+    app.config["SECRET_KEY"] = secret_key
+    app.config["SQLALCHEMY_DATABASE_URI"] = database_url
+    app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
+    app.config["JWT_SECRET_KEY"] = jwt_secret_key
+    app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(
+        minutes=int(os.environ.get("JWT_ACCESS_TOKEN_MINUTES", 30))
+    )
+    app.config["JWT_REFRESH_TOKEN_EXPIRES"] = timedelta(
+        days=int(os.environ.get("JWT_REFRESH_TOKEN_DAYS", 30))
+    )
+    app.json.sort_keys = False
+
+    # --- Extensions ----------------------------------------------------------
+    db.init_app(app)
+    migrate.init_app(app, db)
+    jwt.init_app(app)
+    cors_origins = os.environ.get("SOCKETIO_CORS_ORIGINS", "*").strip()
+    socketio.init_app(
+        app,
+        async_mode="threading",  # simple-websocket gives real WebSocket support; no Redis needed
+        cors_allowed_origins="*" if cors_origins == "*" else [o.strip() for o in cors_origins.split(",") if o.strip()],
+        ping_interval=25,
+        ping_timeout=30,
+    )
+
+    # Importing the models lets Flask-Migrate see every table
+    import model.model  # noqa: F401
+
+    # --- Blueprints ----------------------------------------------------------
+    import routes  # noqa: F401  (attaches the endpoints to the blueprints)
+    import sockets  # noqa: F401  (registers the WebSocket events)
+    from blueprint import ALL_BLUEPRINTS
+
+    for blueprint in ALL_BLUEPRINTS:
+        app.register_blueprint(blueprint)
+
+    # Real-time events queued by a service are sent only after the request succeeded
+    @app.after_request
+    def send_realtime_events(response):
+        if response.status_code < 400:
+            realtime_service.flush_pending()
+        else:
+            realtime_service.discard_pending()
+        return response
+
+    # --- JSON error handling -------------------------------------------------
+    @app.errorhandler(ApiError)
+    def handle_api_error(error):
+        return error_response(error.message, error.status_code, error.error_code)
+
+    @app.errorhandler(Exception)
+    def handle_unexpected_error(error):
+        if isinstance(error, HTTPException):
+            return error_response(error.description, error.code)
+        db.session.rollback()
+        app.logger.exception("Unexpected error")
+        return error_response("Something went wrong on the server.", 500)
+
+    @jwt.unauthorized_loader
+    def handle_missing_token(reason):
+        return error_response("Authentication token is missing.", 401, "token_missing")
+
+    @jwt.invalid_token_loader
+    def handle_invalid_token(reason):
+        return error_response("Authentication token is invalid.", 401, "token_invalid")
+
+    @jwt.expired_token_loader
+    def handle_expired_token(jwt_header, jwt_payload):
+        return error_response("Authentication token has expired.", 401, "token_expired")
+
+    return app
+
+
+# Gunicorn uses this object: gunicorn -w 1 --threads 100 app:app
+app = create_app()
+
+if __name__ == "__main__":
+    # Development server only. Use Gunicorn in production.
+    socketio.run(
+        app,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000)),
+        debug=os.environ.get("APP_ENV") == "development",
+        allow_unsafe_werkzeug=True,
+    )

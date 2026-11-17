@@ -1,0 +1,19 @@
+Flask==3.0.3
+Flask-SQLAlchemy==3.1.1
+Flask-Migrate==4.0.7
+Flask-JWT-Extended==4.6.0
+Flask-SocketIO==5.5.1
+simple-websocket==1.1.0
+PyJWT==2.9.0
+python-dotenv==1.0.1
+psycopg2-binary==2.9.10
+gunicorn==23.0.0
+requests==2.32.3
+google-api-python-client==2.140.0
+google-auth==2.34.0
+# Dependencies below are pinned to the versions the test run used
+SQLAlchemy==2.1.8
+alembic==1.20.1
+Werkzeug==3.1.9
+python-socketio==5.18.1
+python-engineio==4.15.1
