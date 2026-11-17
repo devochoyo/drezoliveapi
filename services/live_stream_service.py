@@ -61,7 +61,8 @@ def _check_not_blocked(stream, user_id):
 def _client_token(stream, user_id, is_host):
     try:
         return videosdk_service.generate_client_token(stream.room_id, user_id, is_host)
-    except VideoSdkError:
+    except VideoSdkError as error:
+        logger.error("_client_token: could not create a VideoSDK token: %s", error)
         raise ApiError("The live-streaming service is unavailable.", 502, "videosdk_error")
 
 
@@ -136,7 +137,8 @@ def create_stream(host_id, title):
 
     try:
         room_id = videosdk_service.create_room()
-    except VideoSdkError:
+    except VideoSdkError as error:
+        logger.error("create_stream: VideoSDK create_room failed for host %s: %s", host_id, error)
         raise ApiError("Could not create the live-stream room. Please try again.", 502, "videosdk_error")
 
     try:
