@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 # Load the root .env file before anything reads os.environ
 load_dotenv()
 
-from flask import Flask  # noqa: E402
+from flask import Flask, request  # noqa: E402
 from werkzeug.exceptions import HTTPException  # noqa: E402
 
 from extensions import db, jwt, migrate, socketio  # noqa: E402
@@ -82,6 +82,27 @@ def create_app():
     for blueprint in ALL_BLUEPRINTS:
         app.register_blueprint(blueprint)
 
+    # --- CORS (lets a web browser, e.g. Flutter web in Chrome, call the API) --
+    # The mobile app does not need this. The API uses Bearer tokens, not
+    # cookies, so allowing all origins is low risk. To lock it down later, set
+    # CORS_ALLOWED_ORIGINS to a comma separated list of origins in the
+    # environment (e.g. https://yourwebsite.com).
+    cors_allowed = os.environ.get("CORS_ALLOWED_ORIGINS", "*").strip() or "*"
+    cors_allowed_list = [o.strip() for o in cors_allowed.split(",") if o.strip()]
+
+    @app.after_request
+    def add_cors_headers(response):
+        origin = request.headers.get("Origin", "")
+        if "*" in cors_allowed_list:
+            response.headers["Access-Control-Allow-Origin"] = "*"
+        elif origin in cors_allowed_list:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
+        response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, Accept"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+        response.headers["Access-Control-Max-Age"] = "86400"
+        return response
+
     # Real-time events queued by a service are sent only after the request succeeded
     @app.after_request
     def send_realtime_events(response):
@@ -115,18 +136,6 @@ def create_app():
     @jwt.expired_token_loader
     def handle_expired_token(jwt_header, jwt_payload):
         return error_response("Authentication token has expired.", 401, "token_expired")
-
-    # --- CORS for browser testing (Flutter web). Development only. ----------
-    # The mobile app does not need this. It only turns on when
-    # APP_ENV=development, so production stays closed to browsers.
-    if os.environ.get("APP_ENV") == "development":
-
-        @app.after_request
-        def add_dev_cors_headers(response):
-            response.headers["Access-Control-Allow-Origin"] = "*"
-            response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, Accept"
-            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
-            return response
 
     return app
 
