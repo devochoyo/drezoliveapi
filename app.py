@@ -116,6 +116,18 @@ def create_app():
     def handle_expired_token(jwt_header, jwt_payload):
         return error_response("Authentication token has expired.", 401, "token_expired")
 
+    # --- CORS for browser testing (Flutter web). Development only. ----------
+    # The mobile app does not need this. It only turns on when
+    # APP_ENV=development, so production stays closed to browsers.
+    if os.environ.get("APP_ENV") == "development":
+
+        @app.after_request
+        def add_dev_cors_headers(response):
+            response.headers["Access-Control-Allow-Origin"] = "*"
+            response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, Accept"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+            return response
+
     return app
 
 
