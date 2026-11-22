@@ -8,3 +8,5 @@ instance/
 *.log
 service-account*.json
 .DS_Store
+uploads/
+UPDATE_NOTES.txt

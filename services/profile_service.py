@@ -1,4 +1,9 @@
 """Profile logic: my profile, public profiles and the small user cards used in lists."""
+import os
+import uuid
+
+from flask import current_app, request
+
 from extensions import db
 from model.model import iso
 from repository import follow_repository, live_stream_repository, participant_repository, profile_repository, user_repository
@@ -116,3 +121,77 @@ def get_public_profile(target_id, viewer_id):
     else:
         data["live_stream"] = None
     return data
+
+
+# ---------------------------------------------------------------------------
+# Profile picture upload
+# ---------------------------------------------------------------------------
+MAX_AVATAR_BYTES = 5 * 1024 * 1024  # 5 MB
+AVATAR_URL_PATH = "/api/v1/users/avatars/"
+
+
+def avatar_folder():
+    """Folder where profile pictures are saved (set UPLOAD_FOLDER in .env to change it)."""
+    base = os.environ.get("UPLOAD_FOLDER") or os.path.join(current_app.root_path, "uploads")
+    folder = os.path.join(base, "avatars")
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def _detect_image_extension(head):
+    """Checks the real file signature, not the file name the phone sent."""
+    if head.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _public_base_url():
+    configured = (os.environ.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+    if configured:
+        return configured
+    forwarded_proto = request.headers.get("X-Forwarded-Proto")
+    root = request.url_root.rstrip("/")
+    if forwarded_proto == "https" and root.startswith("http://"):
+        root = "https://" + root[len("http://"):]
+    return root
+
+
+def _delete_old_avatar(old_url):
+    if not old_url or AVATAR_URL_PATH not in old_url:
+        return
+    filename = os.path.basename(old_url.split(AVATAR_URL_PATH, 1)[1].split("?", 1)[0])
+    path = os.path.join(avatar_folder(), filename)
+    if os.path.isfile(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def upload_my_avatar(user_id, file):
+    """Saves an uploaded picture and stores its link as the user's avatar_url."""
+    user = _get_user_or_404(user_id)
+    if file is None or not file.filename:
+        raise ApiError("Please choose a picture to upload.", 400)
+
+    content = file.read(MAX_AVATAR_BYTES + 1)
+    if len(content) > MAX_AVATAR_BYTES:
+        raise ApiError("The picture is too large. Maximum size is 5 MB.", 413)
+    extension = _detect_image_extension(content[:16])
+    if not content or extension is None:
+        raise ApiError("Only JPG, PNG or WEBP pictures are allowed.", 400)
+
+    filename = f"user{user_id}_{uuid.uuid4().hex}.{extension}"
+    with open(os.path.join(avatar_folder(), filename), "wb") as handle:
+        handle.write(content)
+
+    old_url = user.profile.avatar_url if user.profile else None
+    new_url = f"{_public_base_url()}{AVATAR_URL_PATH}{filename}"
+    profile_repository.update_profile(user.profile, {"avatar_url": new_url})
+    db.session.commit()
+    _delete_old_avatar(old_url)
+    return get_my_profile(user_id)

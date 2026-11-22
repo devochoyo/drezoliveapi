@@ -3,7 +3,7 @@
 Each route does only four things: read the request, validate it, call a service,
 and return JSON. All business logic lives in the services folder.
 """
-from flask import request
+from flask import request, send_from_directory
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from blueprint import (
@@ -102,6 +102,22 @@ def users_get_me():
 def users_update_me():
     data = get_json_body()
     return success_response("Profile updated.", profile_service.update_my_profile(get_current_user_id(), data))
+
+
+@users_bp.route("/me/avatar", methods=["POST"])
+@jwt_required()
+def users_upload_avatar():
+    # multipart/form-data with one file field named "avatar"
+    result = profile_service.upload_my_avatar(get_current_user_id(), request.files.get("avatar"))
+    return success_response("Profile picture updated.", result)
+
+
+@users_bp.route("/avatars/<path:filename>", methods=["GET"])
+def users_get_avatar(filename):
+    # Public on purpose: Image.network cannot send a token. Names are random.
+    response = send_from_directory(profile_service.avatar_folder(), filename)
+    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
 
 
 @users_bp.route("", methods=["GET"])
