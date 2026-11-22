@@ -12,6 +12,8 @@ wallet_bp = Blueprint("wallet", __name__, url_prefix="/api/v1/wallet")
 purchases_bp = Blueprint("purchases", __name__, url_prefix="/api/v1")
 payouts_bp = Blueprint("payouts", __name__, url_prefix="/api/v1/payouts")
 referrals_bp = Blueprint("referrals", __name__, url_prefix="/api/v1/referrals")
+# Admin dashboard: pages at /admin and /admin/login, JSON at /admin/api/... (full paths are set in admin_routes.py)
+admin_bp = Blueprint("admin", __name__)
 
 ALL_BLUEPRINTS = [
     auth_bp,
@@ -24,4 +26,5 @@ ALL_BLUEPRINTS = [
     purchases_bp,
     payouts_bp,
     referrals_bp,
+    admin_bp,
 ]

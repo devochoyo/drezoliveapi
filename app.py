@@ -58,6 +58,18 @@ def create_app():
     )
     app.json.sort_keys = False
 
+    # --- Admin dashboard session cookie (the mobile API uses Bearer tokens, not cookies) ----
+    # The cookie is HttpOnly, only sent on /admin pages, and not sent from other websites.
+    # It is Secure (https only) in production; set ADMIN_COOKIE_SECURE=false to override.
+    cookie_secure_default = "true" if os.environ.get("APP_ENV") == "production" else "false"
+    app.config["SESSION_COOKIE_NAME"] = "admin_session"
+    app.config["SESSION_COOKIE_PATH"] = "/admin"
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SECURE"] = (
+        os.environ.get("ADMIN_COOKIE_SECURE", cookie_secure_default).strip().lower() in ("1", "true", "yes")
+    )
+
     # --- Extensions ----------------------------------------------------------
     db.init_app(app)
     migrate.init_app(app, db)
@@ -76,6 +88,7 @@ def create_app():
 
     # --- Blueprints ----------------------------------------------------------
     import routes  # noqa: F401  (attaches the endpoints to the blueprints)
+    import admin_routes  # noqa: F401  (admin dashboard pages and /admin/api endpoints)
     import sockets  # noqa: F401  (registers the WebSocket events)
     from blueprint import ALL_BLUEPRINTS
 

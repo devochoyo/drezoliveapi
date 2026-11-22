@@ -53,6 +53,9 @@ When you later change `model/model.py`, run `flask --app app db migrate -m "desc
 | `GOOGLE_SERVICE_ACCOUNT_FILE` **or** `GOOGLE_SERVICE_ACCOUNT_JSON` | Service account that may read purchases (Play Console > Setup > API access > grant "View financial data" and "Manage orders"). Use the JSON variable on hosts without file storage. |
 | `SOCKETIO_CORS_ORIGINS` | `*` or comma-separated website origins allowed to open WebSockets from a browser. Mobile apps are not affected. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | Optional, for password-reset emails. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Login for the admin dashboard at `/admin` (section 17). Without them, admin login is refused. Use a long, unique password. |
+| `ADMIN_SESSION_HOURS` | Optional. How long an admin stays logged in (default 8). |
+| `ADMIN_COOKIE_SECURE` | Optional. The admin cookie is https-only when `APP_ENV=production`; set `false` only if you must test the production setting over plain http. |
 
 ---
 
@@ -471,7 +474,7 @@ receives **5%** of the coins bought. The reward is paid by the platform: nothing
 
 ## 13. Admin-configurable settings
 
-The admin dashboard is not built yet. Until then, conversion rates live in the `app_settings` table (`name`, `value`). If a row is missing, the default is used.
+Conversion rates live in the `app_settings` table (`name`, `value`). Change them from the admin dashboard (section 17, *Prices & settings*) or directly in the database. If a row is missing, the default is used.
 Changes apply immediately, with no app update.
 
 | name | default | meaning |
@@ -489,8 +492,8 @@ Example:
 INSERT INTO app_settings (name, value, updated_at) VALUES ('usd_per_diamond', '0.25', now())
 ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
 ```
-Withdrawal status changes (`approved`, `processing`, `completed`, `rejected`) are done by the future admin area through
-`payout_service.update_withdrawal_status()`. No public endpoint exists for that on purpose.
+Withdrawal status changes (`approved`, `processing`, `completed`, `rejected`) are done from the admin dashboard through
+`payout_service.update_withdrawal_status()`. No public (mobile-app) endpoint exists for that on purpose.
 
 ---
 
@@ -498,6 +501,8 @@ Withdrawal status changes (`approved`, `processing`, `completed`, `rejected`) ar
 
 ```
 app.py  extensions.py  blueprint.py  routes.py  sockets.py (WebSocket events)  requirements.txt  .env  .env.example  .gitignore
+admin_routes.py         admin dashboard pages and /admin/api endpoints (section 17)
+admin_ui/               the dashboard's HTML, CSS and JavaScript (no build step)
 model/model.py          all database models
 repository/             database queries only
 services/               business logic (videosdk_service.py is the only file that calls VideoSDK,
@@ -576,3 +581,45 @@ Events are sent only **after** the database change succeeded, so a failed reques
   the host must call `/end`.
 - **Missed events:** WebSocket events are live-only. After a reconnect, reload state with REST (`GET /live/streams/<id>`, `GET /messages/conversations`, `GET /notifications`).
 - **Limits:** one worker process (see section 1). Presence and rooms live in memory and reset when the server restarts; clients should auto-reconnect.
+
+---
+
+## 17. Admin dashboard
+
+A web dashboard for running the platform. Open **`/admin`** in a browser; you are sent to **`/admin/login`** first.
+
+### Set up
+Add these to the server environment (your `.env` locally, or the host's environment settings in production). **Never commit the `.env` file.**
+
+```
+ADMIN_EMAIL=you@example.com
+ADMIN_PASSWORD=a-long-unique-password
+```
+Restart the server after changing them. Changing `ADMIN_PASSWORD` logs the admin out everywhere. No database migration is needed.
+
+### What it does
+| Page | What you can do |
+|---|---|
+| Overview | Total users, live streams now, coins purchased (all time / today / 7 / 30 days), withdrawals waiting and paid. |
+| Users | Search and list users with their coins, flowers, diamonds and total coins purchased. Open a user for wallet history, purchases and withdrawals. |
+| Coin purchases | Total coins purchased, totals per package, and every verified purchase (searchable). |
+| Withdrawals | Full bank details (with copy buttons) so you can pay manually, then move each request: `pending` → `approved` → `processing` → `completed`, or `rejected` (diamonds are refunded). The user gets a notification at each step. Completed and rejected requests are final. |
+| Live streams | Active streams with viewers and likes (auto-refreshes). **End stream** closes it for the host and every viewer, the same as the host pressing End. |
+| Prices & settings | Coins per flower, diamonds per flower, flowers per diamond, USD value of a diamond, max people on stage, referral %, exchange rates (e.g. NGN) and the number of coins in each coin package. |
+
+The real-money price of a coin package is set in Google Play Console; the dashboard only changes how many coins a package gives.
+
+### Security
+- One admin account from the environment; nothing about the admin is stored in the database.
+- The session is a signed, HttpOnly cookie limited to `/admin` (https-only in production, `SameSite=Lax`), expiring after `ADMIN_SESSION_HOURS`.
+- 8 wrong passwords from one address lock that address out for 15 minutes.
+- Every change request also needs an `X-Requested-With` header (CSRF protection), and admin responses are never cached.
+- The mobile app's tokens do not work on admin endpoints, and the admin session does not work on `/api/v1`.
+
+### Admin endpoints (all JSON, all need the admin session)
+`POST /admin/api/login`, `POST /admin/api/logout`, `GET /admin/api/me`, `GET /admin/api/overview`,
+`GET /admin/api/users?search=&page=&per_page=`, `GET /admin/api/users/<id>`, `GET /admin/api/purchases?search=`,
+`GET /admin/api/withdrawals?status=`, `POST /admin/api/withdrawals/<id>/status` (`{ "status", "note" }`),
+`GET /admin/api/live-streams?status=active|live|ended|all`, `POST /admin/api/live-streams/<id>/end`,
+`GET|PUT /admin/api/settings`, `DELETE /admin/api/exchange-rates/<code>`,
+`GET|POST /admin/api/coin-packages`, `PUT /admin/api/coin-packages/<id>`.
