@@ -321,10 +321,10 @@ tr.clickable:hover td { background: #faf9fe; }
 /* ---------- sign in ---------- */
 .login-body { min-height: 100vh; background: var(--ink); display: grid; place-items: center; padding: 16px; }
 .login-wrap { width: 100%; max-width: 400px; }
-.login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.login-brand { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 20px; }
 .login-card { background: #fff; border-radius: 18px; padding: 28px; }
-.login-card h1 { margin-bottom: 4px; }
-.login-card .muted { margin-bottom: 22px; }
+.login-card h1 { margin-bottom: 6px; text-align: center; }
+.login-card > .muted { margin-bottom: 24px; text-align: center; }
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }

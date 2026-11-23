@@ -96,7 +96,7 @@
     try { json = await response.json(); } catch (error) { json = null; }
     if (response.status === 401) {
       window.location.href = "/admin/login";
-      throw new Error("Please sign in again.");
+      throw new Error("Please log in again.");
     }
     if (!response.ok || !json || json.success === false) {
       throw new Error((json && json.message) || "Something went wrong. Try again.");
@@ -977,7 +977,7 @@
     });
     var logout = document.getElementById("logoutBtn");
     logout.appendChild(icon("logout"));
-    logout.appendChild(h("span", { class: "label", text: "Sign out" }));
+    logout.appendChild(h("span", { class: "label", text: "Log out" }));
   }
 
   function setMenu(open) {
