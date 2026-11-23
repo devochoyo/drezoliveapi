@@ -1,9 +1,9 @@
 """Diamond withdrawals. Only diamonds can be withdrawn."""
-from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal
 
 from extensions import db
-from repository import payment_method_repository, payout_repository, wallet_repository
-from services import diamond_service, payment_method_service, wallet_service
+from repository import payment_method_repository, payout_repository
+from services import diamond_service, exchange_rate_service, payment_method_service, wallet_service
 from services.api_service import ApiError
 
 WITHDRAWAL_STATUSES = ("pending", "approved", "processing", "completed", "rejected")
@@ -14,17 +14,14 @@ def _money(value):
 
 
 def _exchange_rate(currency):
-    """Units of `currency` per 1 USD, read from the setting 'usd_to_<code>' (e.g. usd_to_ngn).
+    """Units of `currency` per 1 USD, from live market rates (see exchange_rate_service.py).
 
-    Returns None when no rate has been configured by the administrator.
+    Works for any currency worldwide. Returns None for USD, an unknown currency, or when the
+    live rates cannot be loaded; the withdrawal then simply has no local-currency amount.
     """
     if not currency or currency == "USD":
         return None
-    try:
-        rate = Decimal(str(wallet_repository.get_setting("usd_to_" + currency.lower())))
-    except (InvalidOperation, TypeError):
-        return None
-    return rate if rate > 0 else None
+    return exchange_rate_service.get_rate(currency)
 
 
 def _calculate(diamonds, currency):

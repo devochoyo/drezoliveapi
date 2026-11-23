@@ -1,15 +1,18 @@
 (function () {
   "use strict";
 
-  const API = "/admin/api";
-  const view = document.getElementById("view");
-  const nav = document.getElementById("nav");
-  const toastBox = document.getElementById("toast");
-  let refreshTimer = null;
-  let toastTimer = null;
+  var API = "/admin/api";
+  var view = document.getElementById("view");
+  var navBox = document.getElementById("nav");
+  var toastBox = document.getElementById("toast");
+  var menuBtn = document.getElementById("menuBtn");
+  var scrim = document.getElementById("scrim");
+  var mobileTitle = document.getElementById("mobileTitle");
+  var refreshTimer = null;
+  var toastTimer = null;
 
   // ===========================================================================
-  // Small helpers (everything is built with textContent, never innerHTML)
+  // DOM helpers. Everything is built with textContent, never with innerHTML.
   // ===========================================================================
   function append(parent, child) {
     if (child === null || child === undefined || child === false) return;
@@ -21,10 +24,10 @@
   }
 
   function h(tag, attrs) {
-    const el = document.createElement(tag);
+    var el = document.createElement(tag);
     if (attrs) {
       Object.keys(attrs).forEach(function (key) {
-        const value = attrs[key];
+        var value = attrs[key];
         if (value === null || value === undefined || value === false) return;
         if (key === "class") el.className = value;
         else if (key === "text") el.textContent = value;
@@ -34,12 +37,52 @@
         else el.setAttribute(key, value === true ? "" : value);
       });
     }
-    for (let i = 2; i < arguments.length; i++) append(el, arguments[i]);
+    for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
     return el;
   }
 
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var ICONS = {
+    overview: ["M3 3h7v9H3z", "M14 3h7v5h-7z", "M14 12h7v9h-7z", "M3 16h7v5H3z"],
+    users: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"],
+    coins: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M14.8 9a2 2 0 0 0-1.8-1h-2a2 2 0 0 0 0 4h2a2 2 0 0 1 0 4h-2a2 2 0 0 1-1.8-1", "M12 6v2", "M12 16v2"],
+    withdrawals: ["M2 6h20v12H2z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M6 12h.01", "M18 12h.01"],
+    streams: ["M23 7l-7 5 7 5z", "M1 5h15v14H1z"],
+    settings: ["M4 21v-7", "M4 10V3", "M12 21v-9", "M12 8V3", "M20 21v-5", "M20 12V3", "M1 14h6", "M9 8h6", "M17 16h6"],
+    packages: ["M21 8l-9-5-9 5v8l9 5 9-5z", "M3 8l9 5 9-5", "M12 13v8"],
+    logout: ["M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4", "M16 17l5-5-5-5", "M21 12H9"],
+    back: ["M19 12H5", "M12 19l-7-7 7-7"],
+    copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
+    check: ["M20 6L9 17l-5-5"],
+    x: ["M18 6L6 18", "M6 6l12 12"],
+    search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.3-4.3"]
+  };
+
+  function icon(name, size) {
+    var svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("width", String(size || 20));
+    svg.setAttribute("height", String(size || 20));
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    (ICONS[name] || []).forEach(function (d) {
+      var path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("d", d);
+      svg.appendChild(path);
+    });
+    return svg;
+  }
+
+  // ===========================================================================
+  // Server calls
+  // ===========================================================================
   async function api(method, path, body) {
-    const options = {
+    var options = {
       method: method,
       credentials: "same-origin",
       headers: { "Accept": "application/json", "X-Requested-With": "XMLHttpRequest" }
@@ -48,43 +91,94 @@
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
-    const response = await fetch(API + path, options);
-    let json = null;
+    var response = await fetch(API + path, options);
+    var json = null;
     try { json = await response.json(); } catch (error) { json = null; }
     if (response.status === 401) {
       window.location.href = "/admin/login";
-      throw new Error("Please log in again.");
+      throw new Error("Please sign in again.");
     }
     if (!response.ok || !json || json.success === false) {
-      throw new Error((json && json.message) || "Request failed.");
+      throw new Error((json && json.message) || "Something went wrong. Try again.");
     }
     return json.data;
   }
 
-  const numberFormat = new Intl.NumberFormat();
+  // ===========================================================================
+  // Formatting
+  // ===========================================================================
+  var numberFormat = new Intl.NumberFormat();
   function num(value) { return numberFormat.format(Number(value || 0)); }
-  function usd(value) {
-    return "$" + Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  function money(value, currency) {
+    var amount = Number(value || 0);
+    try {
+      return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || "USD" }).format(amount);
+    } catch (error) {
+      return amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " " + currency;
+    }
   }
-  function when(value) { return value ? new Date(value).toLocaleString() : "-"; }
-  function orDash(value) { return value === null || value === undefined || value === "" ? "-" : value; }
+  function usd(value) { return money(value, "USD"); }
+
+  function when(value) {
+    if (!value) return "-";
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return "-";
+    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  }
+  function day(value) {
+    if (!value) return "-";
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return "-";
+    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+  }
+  function humanize(key) {
+    var text = String(key).replace(/_/g, " ");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
 
   function toast(message, isError) {
     toastBox.textContent = message;
     toastBox.className = "toast" + (isError ? " error" : "");
     toastBox.hidden = false;
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastBox.hidden = true; }, isError ? 6000 : 3000);
+    toastTimer = setTimeout(function () { toastBox.hidden = true; }, isError ? 6000 : 3200);
+  }
+
+  function confirmDialog(options) {
+    return new Promise(function (resolve) {
+      var previous = document.activeElement;
+      var cancel = h("button", { class: "btn", type: "button", text: options.cancelLabel || "Cancel" });
+      var ok = h("button", { class: "btn " + (options.danger ? "btn-danger" : "btn-primary"), type: "button", text: options.confirmLabel || "Confirm" });
+      var overlay = h("div", { class: "modal-overlay" },
+        h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": options.title },
+          h("h2", { text: options.title }),
+          h("p", { text: options.message }),
+          h("div", { class: "modal-actions" }, cancel, ok)));
+      function close(result) {
+        document.removeEventListener("keydown", onKey);
+        overlay.remove();
+        if (previous && previous.focus) previous.focus();
+        resolve(result);
+      }
+      function onKey(event) { if (event.key === "Escape") close(false); }
+      cancel.addEventListener("click", function () { close(false); });
+      ok.addEventListener("click", function () { close(true); });
+      overlay.addEventListener("click", function (event) { if (event.target === overlay) close(false); });
+      document.addEventListener("keydown", onKey);
+      document.body.appendChild(overlay);
+      ok.focus();
+    });
   }
 
   // Shows "Loading..." in a container, then the node the task returns (or the error)
   async function run(container, task, silent) {
     if (!silent) container.replaceChildren(h("p", { class: "muted", text: "Loading..." }));
     try {
-      const node = await task();
+      var node = await task();
       container.replaceChildren(node);
     } catch (error) {
-      container.replaceChildren(h("div", { class: "card error", text: error.message }));
+      container.replaceChildren(h("div", { class: "error-box", text: error.message }));
     }
   }
 
@@ -98,139 +192,193 @@
   // ===========================================================================
   // Reusable pieces
   // ===========================================================================
-  const STATUS_CLASS = {
+  var STATUS_TEXT = {
+    pending: "Pending", approved: "Approved", processing: "Processing", completed: "Paid", rejected: "Rejected",
+    live: "Live", created: "Starting", ended: "Ended", active: "Active", disabled: "Disabled"
+  };
+  var STATUS_CLASS = {
     pending: "warn", approved: "info", processing: "info", completed: "good", rejected: "bad",
     live: "good", created: "warn", ended: "", active: "good", disabled: "bad"
   };
-
-  function badge(text) {
-    return h("span", { class: "badge " + (STATUS_CLASS[text] || ""), text: text });
+  function badge(status, label) {
+    return h("span", { class: "badge " + (STATUS_CLASS[status] || ""), text: label || STATUS_TEXT[status] || humanize(status) });
   }
 
-  function stat(label, value, sub) {
-    return h("div", { class: "stat" },
-      h("div", { class: "stat-label", text: label }),
-      h("div", { class: "stat-value", text: value }),
-      sub ? h("div", { class: "stat-sub", text: sub }) : null);
-  }
-
-  function table(columns, rows, emptyText) {
-    if (!rows.length) return h("p", { class: "muted", text: emptyText || "Nothing to show." });
-    return h("div", { class: "table-wrap" },
-      h("table", null,
-        h("thead", null,
-          h("tr", null, columns.map(function (c) { return h("th", { class: c.num ? "num" : null, text: c.label }); }))),
-        h("tbody", null,
-          rows.map(function (row) {
-            return h("tr", null, columns.map(function (c) {
-              return h("td", { class: c.num ? "num" : (c.nowrap ? "nowrap" : null) }, c.render(row));
-            }));
-          }))));
-  }
-
-  function pager(state, total, reload) {
-    const pages = Math.max(1, Math.ceil(total / state.perPage));
-    return h("div", { class: "pager" },
-      h("button", {
-        class: "btn", type: "button", text: "Previous", disabled: state.page <= 1,
-        onclick: function () { state.page -= 1; reload(); }
-      }),
-      h("span", { class: "muted small", text: "Page " + state.page + " of " + pages + " (" + num(total) + " total)" }),
-      h("button", {
-        class: "btn", type: "button", text: "Next", disabled: state.page >= pages,
-        onclick: function () { state.page += 1; reload(); }
-      }));
-  }
-
-  function kv(pairs) {
-    return h("dl", { class: "kv" }, pairs.map(function (pair) {
-      return [h("dt", { text: pair[0] }), h("dd", null, pair[1] === null || pair[1] === undefined || pair[1] === "" ? "-" : pair[1])];
-    }));
+  function avatar(user, large) {
+    var name = (user.full_name || user.username || "?").trim();
+    return h("span", { class: "avatar c" + (Number(user.id) % 6) + (large ? " lg" : ""), "aria-hidden": "true", text: name.charAt(0).toUpperCase() });
   }
 
   function userCell(user) {
-    return h("div", null,
-      h("div", { text: user.full_name }),
-      h("div", { class: "muted small", text: "@" + user.username }));
+    return h("div", { class: "user-cell" },
+      avatar(user),
+      h("div", null,
+        h("div", { class: "cell-main", text: user.full_name }),
+        h("div", { class: "cell-sub", text: "@" + user.username })));
   }
 
   function userLink(user) {
-    return h("a", {
-      href: "#users",
-      text: user.full_name + " (@" + user.username + ")",
-      onclick: function (event) { event.preventDefault(); showUser(user.id); }
+    return h("a", { href: "#users/" + user.id, text: user.full_name });
+  }
+
+  function statCell(label, value, sub, dot) {
+    return h("div", null,
+      h("div", { class: "stat-label" }, dot ? h("span", { class: "live-dot" + (Number(value) > 0 ? " on" : "") }) : null, label),
+      h("div", { class: "stat-value", text: typeof value === "number" ? num(value) : value }),
+      sub ? h("div", { class: "stat-sub", text: sub }) : null);
+  }
+
+  function pageHead(title, subtitle, actions) {
+    return h("div", { class: "page-head" },
+      h("div", null, h("h1", { text: title }), subtitle ? h("p", { class: "sub", text: subtitle }) : null),
+      actions ? h("div", { class: "actions" }, actions) : null);
+  }
+
+  function backLink(href, label) {
+    return h("a", { class: "back", href: href }, icon("back", 16), label);
+  }
+
+  function emptyState(title, text) {
+    return h("div", { class: "empty" }, h("h3", { text: title }), h("p", { text: text }));
+  }
+
+  // columns: [{ label, num, nowrap, render(row) }]; options.href(row) makes rows clickable
+  function table(columns, rows, options) {
+    options = options || {};
+    var body = h("tbody");
+    rows.forEach(function (row) {
+      var tr = h("tr");
+      if (options.href) {
+        tr.className = "clickable";
+        tr.addEventListener("click", function (event) {
+          if (event.target.closest("a, button, input, select")) return;
+          window.location.hash = options.href(row);
+        });
+      }
+      columns.forEach(function (column) {
+        var td = h("td", { class: column.num ? "num" : (column.nowrap ? "nowrap" : null), "data-label": column.label || "" });
+        append(td, column.render(row));
+        tr.appendChild(td);
+      });
+      body.appendChild(tr);
     });
+    return h("div", { class: "table-wrap" },
+      h("table", { class: "stack" },
+        h("thead", null, h("tr", null, columns.map(function (c) { return h("th", { class: c.num ? "num" : null, text: c.label }); }))),
+        body));
+  }
+
+  function pager(state, total, reload) {
+    var pages = Math.max(1, Math.ceil(total / state.perPage));
+    if (pages <= 1) return h("div");
+    return h("div", { class: "pager" },
+      h("button", { class: "btn btn-small", type: "button", text: "Previous", disabled: state.page <= 1, onclick: function () { state.page -= 1; reload(); } }),
+      h("span", { class: "muted small", text: "Page " + state.page + " of " + pages }),
+      h("button", { class: "btn btn-small", type: "button", text: "Next", disabled: state.page >= pages, onclick: function () { state.page += 1; reload(); } }));
+  }
+
+  // pairs: [[label, text-or-node], ...]. Rows with nothing to show are left out.
+  function kv(pairs) {
+    var list = h("dl", { class: "kv" });
+    pairs.forEach(function (pair) {
+      var value = pair[1];
+      if (value === null || value === undefined || value === "") return;
+      list.appendChild(h("dt", { text: pair[0] }));
+      list.appendChild(h("dd", null, value));
+    });
+    return list;
   }
 
   function copyButton(text) {
     return h("button", {
-      class: "btn btn-small", type: "button", text: "Copy",
+      class: "btn btn-small", type: "button", "aria-label": "Copy " + text,
       onclick: async function () {
         try {
           await navigator.clipboard.writeText(String(text));
-          toast("Copied.");
+          toast("Copied to clipboard.");
         } catch (error) {
           toast("Could not copy. Select the text and copy it by hand.", true);
         }
       }
-    });
+    }, icon("copy", 14), "Copy");
   }
 
-  function filterSelect(options, current, onChange) {
-    const select = h("select", {
-      class: "input", "aria-label": "Filter",
-      onchange: function () { onChange(select.value); }
-    }, options.map(function (o) { return h("option", { value: o[0], text: o[1] }); }));
-    select.value = current;
-    return select;
+  function bars(rows, colorClass) {
+    var max = rows.reduce(function (m, r) { return Math.max(m, r.value); }, 0);
+    return h("div", { class: "bars" }, rows.map(function (row) {
+      var fill = h("div", { class: "bar-fill" + (colorClass ? " " + colorClass : "") });
+      fill.style.width = (max > 0 ? Math.max((row.value / max) * 100, row.value > 0 ? 2 : 0) : 0) + "%";
+      return h("div", { class: "bar-row" },
+        h("div", { class: "bar-top" }, h("span", { text: row.label }), h("span", { text: row.display })),
+        h("div", { class: "bar-track" }, fill));
+    }));
   }
 
-  function refreshButton(onClick) {
-    return h("button", { class: "btn", type: "button", text: "Refresh", onclick: onClick });
+  function searchBar(state, placeholder, reload) {
+    var input = h("input", { class: "input", type: "search", placeholder: placeholder, "aria-label": placeholder, value: state.search });
+    return h("form", {
+      class: "toolbar",
+      onsubmit: function (event) {
+        event.preventDefault();
+        state.search = input.value.trim();
+        state.page = 1;
+        reload();
+      }
+    }, input, h("button", { class: "btn btn-primary", type: "submit" }, icon("search", 16), "Search"));
+  }
+
+  function setPendingBadge(count) {
+    var badgeEl = document.getElementById("pendingBadge");
+    if (!badgeEl) return;
+    badgeEl.textContent = count > 99 ? "99+" : String(count);
+    badgeEl.hidden = !(count > 0);
+  }
+  function refreshPendingBadge() {
+    api("GET", "/overview").then(function (d) { setPendingBadge(d.pending_withdrawals || 0); }).catch(function () { /* ignore */ });
   }
 
   // ===========================================================================
   // Overview
   // ===========================================================================
-  function productTable(rows) {
-    return table([
-      { label: "Product", render: function (r) { return h("span", { class: "mono", text: r.product_id }); } },
-      { label: "Purchases", num: true, render: function (r) { return num(r.purchases); } },
-      { label: "Coins", num: true, render: function (r) { return num(r.coins); } }
-    ], rows, "No purchases yet.");
-  }
-
-  function overviewNode(d) {
-    const w = d.withdrawals;
-    return h("div", null,
-      h("div", { class: "grid" },
-        stat("Total users", num(d.users.total), num(d.users.new_7d) + " new in the last 7 days"),
-        stat("Live now", num(d.live_now)),
-        stat("Coins purchased (all time)", num(d.coins.total), num(d.coins.purchases) + " purchases"),
-        stat("Coins today", num(d.coins.today)),
-        stat("Coins (last 7 days)", num(d.coins.last_7d)),
-        stat("Coins (last 30 days)", num(d.coins.last_30d))),
-      h("h2", { text: "Withdrawals" }),
-      h("div", { class: "grid" },
-        stat("Pending", num(w.pending.count), usd(w.pending.usd)),
-        stat("In progress", num(w.in_progress.count), usd(w.in_progress.usd)),
-        stat("Completed", num(w.completed.count), usd(w.completed.usd)),
-        stat("Rejected", num(w.rejected.count), usd(w.rejected.usd))),
-      w.pending.count > 0
-        ? h("p", null, h("a", { class: "btn btn-primary", href: "#withdrawals", text: "Review pending withdrawals" }))
-        : null,
-      h("h2", { class: "section-title", text: "Coin purchases by package" }),
-      productTable(d.by_product));
-  }
-
   function viewOverview() {
-    const root = h("div");
-    const body = h("div");
-    root.append(
-      h("div", { class: "page-head" }, h("h1", { text: "Overview" }), refreshButton(load)),
-      body);
-    function load() { run(body, async function () { return overviewNode(await api("GET", "/overview")); }); }
-    load();
+    var root = h("div");
+    var body = h("div");
+    root.append(pageHead("Overview", "How the platform is doing right now."), body);
+
+    run(body, async function () {
+      var d = await api("GET", "/overview");
+      setPendingBadge(d.pending_withdrawals || 0);
+      var pending = d.pending_withdrawals || 0;
+      var coins = d.coins;
+
+      return h("div", null,
+        pending > 0
+          ? h("div", { class: "notice" },
+            h("div", null, h("strong", { text: num(pending) + (pending === 1 ? " withdrawal request is" : " withdrawal requests are") }), " waiting for you."),
+            h("a", { class: "btn btn-primary", href: "#withdrawals", text: "Review requests" }))
+          : null,
+        h("div", { class: "strip" },
+          statCell("Users", d.users.total, "+" + num(d.users.new_7d) + " in the last 7 days"),
+          statCell("Live now", d.live_now, d.live_now === 1 ? "stream on air" : "streams on air", true),
+          statCell("Coins purchased", coins.total, num(coins.purchases) + (coins.purchases === 1 ? " purchase" : " purchases") + " in total"),
+          statCell("Coins, last 30 days", coins.last_30d, num(coins.today) + " today")),
+        h("div", { class: "two-col" },
+          h("section", { class: "panel" },
+            h("div", { class: "panel-head" }, h("h2", { text: "Coin sales over time" })),
+            bars([
+              { label: "Today", value: coins.today, display: num(coins.today) },
+              { label: "Last 7 days", value: coins.last_7d, display: num(coins.last_7d) },
+              { label: "Last 30 days", value: coins.last_30d, display: num(coins.last_30d) },
+              { label: "All time", value: coins.total, display: num(coins.total) }
+            ], "rose")),
+          h("section", { class: "panel" },
+            h("div", { class: "panel-head" }, h("h2", { text: "Best-selling packages" })),
+            d.by_product.length
+              ? bars(d.by_product.slice(0, 6).map(function (p) {
+                return { label: p.product_id, value: p.coins, display: num(p.coins) + " coins (" + num(p.purchases) + " sold)" };
+              }), "teal")
+              : h("p", { class: "muted", text: "No coin purchases yet. They will show up here once users start buying coins." }))));
+    });
     return root;
   }
 
@@ -238,43 +386,30 @@
   // Users
   // ===========================================================================
   function viewUsers() {
-    const state = { page: 1, perPage: 25, search: "" };
-    const root = h("div");
-    const body = h("div");
-    const input = h("input", { class: "input", type: "search", placeholder: "Search name, username, email or ID" });
-    const form = h("form", {
-      class: "toolbar",
-      onsubmit: function (event) {
-        event.preventDefault();
-        state.search = input.value.trim();
-        state.page = 1;
-        load();
-      }
-    }, input, h("button", { class: "btn btn-primary", type: "submit", text: "Search" }));
-    root.append(h("div", { class: "page-head" }, h("h1", { text: "Users" })), form, body);
+    var state = { page: 1, perPage: 25, search: "" };
+    var root = h("div");
+    var body = h("div");
+    root.append(pageHead("Users", "Everyone who has signed up."), searchBar(state, "Search by name, username, email or ID", load), body);
 
     function load() {
       run(body, async function () {
-        const query = "?page=" + state.page + "&per_page=" + state.perPage + "&search=" + encodeURIComponent(state.search);
-        const d = await api("GET", "/users" + query);
+        var query = "?page=" + state.page + "&per_page=" + state.perPage + "&search=" + encodeURIComponent(state.search);
+        var d = await api("GET", "/users" + query);
+        if (!d.users.length) {
+          return emptyState(state.search ? "No users match your search" : "No users yet", state.search ? "Try a different name, email or ID." : "People will appear here after they sign up.");
+        }
         return h("div", null,
           table([
-            { label: "ID", render: function (u) { return u.id; } },
             { label: "User", render: userCell },
             { label: "Email", render: function (u) { return u.email; } },
-            { label: "Country", render: function (u) { return orDash(u.country); } },
+            { label: "Country", render: function (u) { return u.country || "-"; } },
             { label: "Coins", num: true, render: function (u) { return num(u.coins); } },
             { label: "Flowers", num: true, render: function (u) { return num(u.flowers); } },
             { label: "Diamonds", num: true, render: function (u) { return num(u.diamonds); } },
             { label: "Coins bought", num: true, render: function (u) { return num(u.coins_purchased); } },
-            { label: "Joined", nowrap: true, render: function (u) { return when(u.created_at); } },
-            { label: "Status", render: function (u) { return badge(u.is_active ? "active" : "disabled"); } },
-            {
-              label: "", render: function (u) {
-                return h("button", { class: "btn btn-small", type: "button", text: "View", onclick: function () { showUser(u.id); } });
-              }
-            }
-          ], d.users, "No users found."),
+            { label: "Joined", nowrap: true, render: function (u) { return day(u.created_at); } },
+            { label: "Status", render: function (u) { return badge(u.is_active ? "active" : "disabled"); } }
+          ], d.users, { href: function (u) { return "#users/" + u.id; } }),
           pager(state, d.total, load));
       });
     }
@@ -282,68 +417,66 @@
     return root;
   }
 
-  function showUser(id) {
-    stopTimer();
-    view.replaceChildren(viewUserDetail(id));
-    window.scrollTo(0, 0);
-  }
-
   function viewUserDetail(id) {
-    const root = h("div");
-    const body = h("div");
-    root.append(
-      h("div", { class: "page-head" },
-        h("h1", { text: "User #" + id }),
-        h("button", { class: "btn", type: "button", text: "Back", onclick: function () { navigate(); } })),
-      body);
+    var root = h("div");
+    var body = h("div");
+    root.append(backLink("#users", "All users"), body);
 
     run(body, async function () {
-      const u = await api("GET", "/users/" + id);
+      var u = await api("GET", "/users/" + id);
       return h("div", null,
-        h("div", { class: "card" },
-          h("h2", { text: u.full_name }),
+        h("div", { class: "page-head" },
+          h("div", { class: "user-cell" },
+            avatar(u, true),
+            h("div", null, h("h1", { text: u.full_name }), h("p", { class: "sub muted", text: "@" + u.username }))),
+          h("div", { class: "actions" }, badge(u.is_active ? "active" : "disabled"))),
+        h("div", { class: "strip" },
+          statCell("Coins", u.coins),
+          statCell("Flowers", u.flowers),
+          statCell("Diamonds", u.diamonds, num(u.flowers_toward_next_diamond) + " flowers toward the next one"),
+          statCell("Coins purchased", u.coins_purchased, num(u.purchase_count) + (u.purchase_count === 1 ? " purchase" : " purchases"))),
+        h("section", { class: "panel" },
+          h("div", { class: "panel-head" }, h("h2", { text: "Profile" })),
           kv([
-            ["Username", "@" + u.username],
             ["Email", u.email],
             ["Country", u.country],
             ["Joined", when(u.created_at)],
-            ["Status", badge(u.is_active ? "active" : "disabled")],
             ["Bio", u.bio],
             ["Referral code", u.referral_code],
             ["Referred by", u.referred_by ? "@" + u.referred_by : null],
-            ["People referred", num(u.referrals_count)],
-            ["Live stream", u.live_stream ? "#" + u.live_stream.id + " " + u.live_stream.title + " (" + u.live_stream.status + ")" : null]
+            ["People referred", u.referrals_count ? num(u.referrals_count) : null],
+            ["Live stream", u.live_stream ? "#" + u.live_stream.id + " " + u.live_stream.title + " (" + (STATUS_TEXT[u.live_stream.status] || u.live_stream.status) + ")" : null]
           ])),
-        h("div", { class: "grid" },
-          stat("Coins", num(u.coins)),
-          stat("Flowers", num(u.flowers)),
-          stat("Diamonds", num(u.diamonds), num(u.flowers_toward_next_diamond) + " flowers toward the next"),
-          stat("Coins purchased", num(u.coins_purchased), num(u.purchase_count) + " purchases")),
-        h("h2", { text: "Recent purchases" }),
-        table([
-          { label: "ID", render: function (p) { return p.id; } },
-          { label: "Product", render: function (p) { return p.product_id; } },
-          { label: "Coins", num: true, render: function (p) { return num(p.coins); } },
-          { label: "Order", render: function (p) { return orDash(p.order_id); } },
-          { label: "Date", nowrap: true, render: function (p) { return when(p.created_at); } }
-        ], u.recent_purchases, "No purchases."),
-        h("h2", { text: "Recent withdrawals" }),
-        table([
-          { label: "ID", render: function (x) { return x.id; } },
-          { label: "Diamonds", num: true, render: function (x) { return num(x.diamonds); } },
-          { label: "USD", num: true, render: function (x) { return usd(x.usd_amount); } },
-          { label: "Status", render: function (x) { return badge(x.status); } },
-          { label: "Date", nowrap: true, render: function (x) { return when(x.created_at); } }
-        ], u.recent_withdrawals, "No withdrawals."),
-        h("h2", { text: "Recent wallet activity" }),
-        table([
-          { label: "Type", render: function (t) { return t.type; } },
-          { label: "Asset", render: function (t) { return t.asset; } },
-          { label: "Amount", num: true, render: function (t) { return (t.amount > 0 ? "+" : "") + num(t.amount); } },
-          { label: "Balance", num: true, render: function (t) { return num(t.balance_after); } },
-          { label: "Note", render: function (t) { return orDash(t.description); } },
-          { label: "Date", nowrap: true, render: function (t) { return when(t.created_at); } }
-        ], u.recent_transactions, "No wallet activity."));
+        h("h2", { class: "section-title", text: "Recent coin purchases" }),
+        u.recent_purchases.length
+          ? table([
+            { label: "Package", render: function (p) { return p.product_id; } },
+            { label: "Coins", num: true, render: function (p) { return num(p.coins); } },
+            { label: "Order", render: function (p) { return p.order_id || "-"; } },
+            { label: "Date", nowrap: true, render: function (p) { return when(p.created_at); } }
+          ], u.recent_purchases)
+          : h("p", { class: "muted", text: "This user has not bought any coins." }),
+        h("h2", { class: "section-title", text: "Withdrawal requests" }),
+        u.recent_withdrawals.length
+          ? table([
+            { label: "Request", render: function (x) { return h("a", { href: "#withdrawals/" + x.id, text: "#" + x.id }); } },
+            { label: "Diamonds", num: true, render: function (x) { return num(x.diamonds); } },
+            { label: "Amount", num: true, render: function (x) { return usd(x.usd_amount); } },
+            { label: "Status", render: function (x) { return badge(x.status); } },
+            { label: "Date", nowrap: true, render: function (x) { return when(x.created_at); } }
+          ], u.recent_withdrawals)
+          : h("p", { class: "muted", text: "This user has not requested a withdrawal." }),
+        h("h2", { class: "section-title", text: "Wallet activity" }),
+        u.recent_transactions.length
+          ? table([
+            { label: "Type", render: function (t) { return humanize(t.type); } },
+            { label: "Asset", render: function (t) { return humanize(t.asset); } },
+            { label: "Amount", num: true, render: function (t) { return (t.amount > 0 ? "+" : "") + num(t.amount); } },
+            { label: "Balance after", num: true, render: function (t) { return num(t.balance_after); } },
+            { label: "Note", render: function (t) { return t.description || "-"; } },
+            { label: "Date", nowrap: true, render: function (t) { return when(t.created_at); } }
+          ], u.recent_transactions)
+          : h("p", { class: "muted", text: "No wallet activity yet." }));
     });
     return root;
   }
@@ -352,41 +485,38 @@
   // Coin purchases
   // ===========================================================================
   function viewPurchases() {
-    const state = { page: 1, perPage: 25, search: "" };
-    const root = h("div");
-    const body = h("div");
-    const input = h("input", { class: "input", type: "search", placeholder: "Search user, order id or product" });
-    const form = h("form", {
-      class: "toolbar",
-      onsubmit: function (event) {
-        event.preventDefault();
-        state.search = input.value.trim();
-        state.page = 1;
-        load();
-      }
-    }, input, h("button", { class: "btn btn-primary", type: "submit", text: "Search" }));
-    root.append(h("div", { class: "page-head" }, h("h1", { text: "Coin purchases" })), form, body);
+    var state = { page: 1, perPage: 25, search: "" };
+    var root = h("div");
+    var body = h("div");
+    root.append(pageHead("Coin purchases", "Coins users have bought with real money."), searchBar(state, "Search by user, order ID or package", load), body);
 
     function load() {
       run(body, async function () {
-        const query = "?page=" + state.page + "&per_page=" + state.perPage + "&search=" + encodeURIComponent(state.search);
-        const d = await api("GET", "/purchases" + query);
+        var query = "?page=" + state.page + "&per_page=" + state.perPage + "&search=" + encodeURIComponent(state.search);
+        var d = await api("GET", "/purchases" + query);
+        var s = d.summary;
         return h("div", null,
-          h("div", { class: "grid" },
-            stat("Total coins purchased", num(d.summary.coins_total)),
-            stat("Total purchases", num(d.summary.purchases_total))),
-          h("h2", { text: "By package" }),
-          productTable(d.summary.by_product),
+          h("div", { class: "strip" },
+            statCell("Total coins purchased", s.coins_total),
+            statCell("Total purchases", s.purchases_total)),
+          s.by_product.length
+            ? h("section", { class: "panel" },
+              h("div", { class: "panel-head" }, h("h2", { text: "By package" })),
+              bars(s.by_product.map(function (p) {
+                return { label: p.product_id, value: p.coins, display: num(p.coins) + " coins (" + num(p.purchases) + " sold)" };
+              }), "teal"))
+            : null,
           h("h2", { class: "section-title", text: "All purchases" }),
-          table([
-            { label: "ID", render: function (p) { return p.id; } },
-            { label: "User", render: function (p) { return userLink(p.user); } },
-            { label: "Product", render: function (p) { return p.product_id; } },
-            { label: "Coins", num: true, render: function (p) { return num(p.coins); } },
-            { label: "Order", render: function (p) { return orDash(p.order_id); } },
-            { label: "Status", render: function (p) { return badge(p.status); } },
-            { label: "Date", nowrap: true, render: function (p) { return when(p.created_at); } }
-          ], d.purchases, "No purchases found."),
+          d.purchases.length
+            ? table([
+              { label: "User", render: function (p) { return userLink(p.user); } },
+              { label: "Package", render: function (p) { return p.product_id; } },
+              { label: "Coins", num: true, render: function (p) { return num(p.coins); } },
+              { label: "Order", render: function (p) { return p.order_id || "-"; } },
+              { label: "Status", render: function (p) { return badge(p.status, p.status === "completed" ? "Completed" : null); } },
+              { label: "Date", nowrap: true, render: function (p) { return when(p.created_at); } }
+            ], d.purchases)
+            : emptyState(state.search ? "No purchases match your search" : "No coin purchases yet", state.search ? "Try a different name, order ID or package." : "Purchases will appear here as soon as users buy coins."),
           pager(state, d.total, load));
       });
     }
@@ -395,111 +525,213 @@
   }
 
   // ===========================================================================
-  // Withdrawals (manual processing)
+  // Withdrawal requests: list
   // ===========================================================================
-  const WITHDRAWAL_ACTIONS = {
-    approved: { label: "Approve", cls: "btn btn-primary", confirm: null },
-    processing: { label: "Mark as processing", cls: "btn", confirm: null },
-    completed: {
-      label: "Mark as paid", cls: "btn btn-good",
-      confirm: "Confirm that you have paid this user. This cannot be undone."
-    },
-    rejected: {
-      label: "Reject and refund diamonds", cls: "btn btn-danger",
-      confirm: "Reject this withdrawal and return the diamonds to the user's wallet?"
-    }
-  };
+  var WITHDRAWAL_FILTERS = [
+    ["pending", "Pending"], ["approved", "Approved"], ["processing", "Processing"],
+    ["completed", "Paid"], ["rejected", "Rejected"], ["all", "All"]
+  ];
 
-  function withdrawalCard(w, reload) {
-    const method = w.payment_method;
-    const local = w.local_amount ? w.local_amount + " " + w.local_currency : null;
-    const note = h("input", {
-      class: "input", type: "text", maxlength: "255", value: w.admin_note || "",
-      placeholder: "Note (the user can see this)"
-    });
-
-    const actions = h("div", { class: "wd-actions" });
-    w.allowed_statuses.forEach(function (status) {
-      const action = WITHDRAWAL_ACTIONS[status];
-      if (!action) return;
-      actions.appendChild(h("button", {
-        class: action.cls, type: "button", text: action.label,
-        onclick: async function (event) {
-          const button = event.currentTarget;
-          if (action.confirm && !window.confirm(action.confirm)) return;
-          button.disabled = true;
-          try {
-            await api("POST", "/withdrawals/" + w.id + "/status", { status: status, note: note.value.trim() });
-            toast("Withdrawal #" + w.id + " is now " + status + ".");
-            reload();
-          } catch (error) {
-            toast(error.message, true);
-            button.disabled = false;
-          }
-        }
-      }));
-    });
-
-    const bank = method
-      ? kv([
-        ["Account name", method.account_name],
-        ["Bank", method.bank_name],
-        ["Account number", [h("span", { class: "mono", text: method.account_number }), copyButton(method.account_number)]],
-        ["Routing number", method.routing_number],
-        ["SWIFT code", method.swift_code],
-        ["Country / currency", method.country + " / " + method.currency],
-        ["Extra details", method.extra_details ? JSON.stringify(method.extra_details) : null]
-      ])
-      : h("p", { class: "muted", text: "This user has no payment method on file." });
-
-    return h("div", { class: "card" },
-      h("div", { class: "wd-head" },
-        h("div", null,
-          h("div", { class: "wd-amount", text: usd(w.usd_amount) + (local ? "  |  " + local : "") }),
-          h("div", { class: "muted small", text: "Request #" + w.id + " - " + when(w.created_at) })),
-        badge(w.status)),
-      kv([
-        ["User", userLink(w.user)],
-        ["Email", w.user.email],
-        ["Diamonds", num(w.diamonds)],
-        ["Rate used", "$" + w.usd_per_diamond + " per diamond"]
-      ]),
-      h("h3", { text: "Pay to" }),
-      bank,
-      w.allowed_statuses.length
-        ? h("div", { class: "wd-note" }, note)
-        : (w.admin_note ? kv([["Note", w.admin_note]]) : null),
-      actions.childNodes.length ? actions : null);
+  function localAmountText(w) {
+    if (w.local_amount && w.local_currency) return money(w.local_amount, w.local_currency);
+    if (w.live_local_amount && w.live_currency) return "about " + money(w.live_local_amount, w.live_currency);
+    return null;
   }
 
   function viewWithdrawals() {
-    const state = { page: 1, perPage: 20, status: "pending" };
-    const root = h("div");
-    const body = h("div");
-    const select = filterSelect([
-      ["pending", "Pending"], ["approved", "Approved"], ["processing", "Processing"],
-      ["completed", "Completed"], ["rejected", "Rejected"], ["all", "All"]
-    ], state.status, function (value) {
-      state.status = value;
-      state.page = 1;
-      load();
-    });
-    root.append(
-      h("div", { class: "page-head" }, h("h1", { text: "Withdrawals" }), refreshButton(load)),
-      h("div", { class: "toolbar" }, select),
-      body);
+    var state = { page: 1, perPage: 20, status: "pending" };
+    var root = h("div");
+    var segments = h("div", { class: "segments", role: "tablist" });
+    var body = h("div");
+    root.append(pageHead("Withdrawal requests", "Users cashing out their diamonds. You pay them by hand, then update the request.",
+      h("button", { class: "btn", type: "button", text: "Refresh", onclick: function () { load(); } })), segments, body);
+
+    function drawSegments() {
+      segments.replaceChildren.apply(segments, WITHDRAWAL_FILTERS.map(function (f) {
+        return h("button", {
+          class: "segment" + (state.status === f[0] ? " active" : ""), type: "button", role: "tab",
+          "aria-selected": state.status === f[0] ? "true" : "false", text: f[1],
+          onclick: function () { state.status = f[0]; state.page = 1; drawSegments(); load(); }
+        });
+      }));
+    }
 
     function load() {
       run(body, async function () {
-        const query = "?page=" + state.page + "&per_page=" + state.perPage + "&status=" + encodeURIComponent(state.status);
-        const d = await api("GET", "/withdrawals" + query);
-        if (!d.withdrawals.length) return h("p", { class: "muted", text: "No withdrawals with this status." });
+        var query = "?page=" + state.page + "&per_page=" + state.perPage + "&status=" + encodeURIComponent(state.status);
+        var d = await api("GET", "/withdrawals" + query);
+        if (state.status === "pending") setPendingBadge(d.total);
+        if (!d.withdrawals.length) {
+          if (state.status === "all") return emptyState("No withdrawal requests yet", "When a user cashes out their diamonds, the request shows up here for you to review and pay.");
+          if (state.status === "pending") return emptyState("No pending requests", "You are all caught up. New requests show up here as soon as a user cashes out.");
+          return emptyState("Nothing here", "There are no " + (STATUS_TEXT[state.status] || state.status).toLowerCase() + " withdrawal requests.");
+        }
         return h("div", null,
-          d.withdrawals.map(function (w) { return withdrawalCard(w, load); }),
+          table([
+            { label: "Request", render: function (w) { return h("div", null, h("a", { class: "cell-main", href: "#withdrawals/" + w.id, text: "#" + w.id }), h("div", { class: "cell-sub", text: when(w.created_at) })); } },
+            { label: "User", render: function (w) { return userCell(w.user); } },
+            {
+              label: "Amount", num: true, render: function (w) {
+                var local = localAmountText(w);
+                return h("div", null, h("div", { class: "cell-main", text: usd(w.usd_amount) }), local ? h("div", { class: "cell-sub", text: local }) : null);
+              }
+            },
+            {
+              label: "Pay to", render: function (w) {
+                var m = w.payment_method;
+                return m ? h("div", null, h("div", { text: m.bank_name }), h("div", { class: "cell-sub", text: m.country })) : "No payment method";
+              }
+            },
+            { label: "Status", render: function (w) { return badge(w.status); } },
+            { label: "", render: function (w) { return h("a", { class: "btn btn-small", href: "#withdrawals/" + w.id, text: "View details" }); } }
+          ], d.withdrawals, { href: function (w) { return "#withdrawals/" + w.id; } }),
           pager(state, d.total, load));
       });
     }
+    drawSegments();
     load();
+    return root;
+  }
+
+  // ===========================================================================
+  // Withdrawal request: details
+  // ===========================================================================
+  var WITHDRAWAL_ACTIONS = {
+    approved: { label: "Approve request", cls: "btn btn-primary" },
+    processing: { label: "Start processing", cls: "btn" },
+    completed: {
+      label: "Mark as paid", cls: "btn btn-good",
+      confirm: { title: "Mark as paid?", message: "Only do this after you have sent the money. The user is told it was paid, and you can't undo it.", button: "Mark as paid" }
+    },
+    rejected: {
+      label: "Reject and refund diamonds", cls: "btn btn-danger-outline",
+      confirm: { title: "Reject this request?", message: "The diamonds go back to the user's wallet and they are told the request was rejected. You can't undo it.", button: "Reject request", danger: true }
+    }
+  };
+  var STEPS = [["pending", "Requested"], ["approved", "Approved"], ["processing", "Processing"], ["completed", "Paid"]];
+
+  function timeline(w) {
+    var items = [];
+    if (w.status === "rejected") {
+      items.push(h("li", { class: "done" }, h("span", { class: "tl-dot" }, icon("check", 14)), h("div", null, h("div", { class: "tl-title", text: "Requested" }), h("div", { class: "tl-sub", text: when(w.created_at) }))));
+      items.push(h("li", { class: "rejected" }, h("span", { class: "tl-dot" }, icon("x", 14)), h("div", null, h("div", { class: "tl-title", text: "Rejected" }), h("div", { class: "tl-sub", text: when(w.updated_at) }))));
+      return h("ol", { class: "timeline" }, items);
+    }
+    var currentIndex = STEPS.map(function (s) { return s[0]; }).indexOf(w.status);
+    STEPS.forEach(function (step, index) {
+      var state = index < currentIndex || w.status === "completed" ? "done" : (index === currentIndex ? "current" : "todo");
+      var sub = index === 0 ? when(w.created_at) : (index === currentIndex ? "Updated " + when(w.updated_at) : null);
+      items.push(h("li", { class: state },
+        h("span", { class: "tl-dot" }, state === "done" ? icon("check", 14) : null),
+        h("div", null, h("div", { class: "tl-title", text: step[1] }), sub ? h("div", { class: "tl-sub", text: sub }) : null)));
+    });
+    return h("ol", { class: "timeline" }, items);
+  }
+
+  function payToPanel(w) {
+    var m = w.payment_method;
+    if (!m) return h("p", { class: "muted", text: "This user has no payment method on file, so there is nowhere to send the money. Reject the request or contact the user." });
+    var extra = [];
+    if (m.extra_details && typeof m.extra_details === "object") {
+      Object.keys(m.extra_details).forEach(function (key) {
+        var value = m.extra_details[key];
+        if (value !== null && value !== undefined && value !== "") extra.push([humanize(key), String(value)]);
+      });
+    }
+    return kv([
+      ["Account name", m.account_name],
+      ["Bank", m.bank_name],
+      ["Account number", h("span", null, h("span", { class: "mono", text: m.account_number }), " ", copyButton(m.account_number))],
+      ["Routing number", m.routing_number],
+      ["SWIFT code", m.swift_code],
+      ["Country", m.country],
+      ["Currency", m.currency]
+    ].concat(extra));
+  }
+
+  function viewWithdrawalDetail(id) {
+    var root = h("div");
+    var body = h("div");
+    root.append(backLink("#withdrawals", "Withdrawal requests"), body);
+    load();
+
+    function load(silent) {
+      run(body, async function () {
+        var data = await api("GET", "/withdrawals/" + id);
+        return detailNode(data.withdrawal);
+      }, silent);
+    }
+
+    function detailNode(w) {
+      var note = h("input", { class: "input", type: "text", id: "wdNote", maxlength: "255", value: w.admin_note || "" });
+      var actions = h("div", { class: "action-stack" });
+
+      w.allowed_statuses.forEach(function (status) {
+        var action = WITHDRAWAL_ACTIONS[status];
+        if (!action) return;
+        actions.appendChild(h("button", {
+          class: action.cls, type: "button", text: action.label,
+          onclick: async function (event) {
+            var button = event.currentTarget;
+            if (action.confirm) {
+              var yes = await confirmDialog({ title: action.confirm.title, message: action.confirm.message, confirmLabel: action.confirm.button, danger: action.confirm.danger });
+              if (!yes) return;
+            }
+            button.disabled = true;
+            try {
+              await api("POST", "/withdrawals/" + w.id + "/status", { status: status, note: note.value.trim() });
+              toast("Request #" + w.id + " is now " + (STATUS_TEXT[status] || status).toLowerCase() + ".");
+              refreshPendingBadge();
+              load(true);
+            } catch (error) {
+              toast(error.message, true);
+              button.disabled = false;
+            }
+          }
+        }));
+      });
+
+      var final = w.allowed_statuses.length === 0;
+      var local = w.local_amount && w.local_currency ? money(w.local_amount, w.local_currency) : null;
+      var live = w.live_local_amount && w.live_currency ? money(w.live_local_amount, w.live_currency) : null;
+
+      return h("div", null,
+        h("div", { class: "page-head" },
+          h("div", null, h("h1", { text: "Withdrawal request #" + w.id }), h("p", { class: "sub", text: "Requested " + when(w.created_at) })),
+          h("div", { class: "actions" }, badge(w.status))),
+        h("div", { class: "two-col split" },
+          h("div", null,
+            h("section", { class: "panel" },
+              h("div", { class: "amount", text: usd(w.usd_amount) }),
+              h("div", { class: "amount-lines" },
+                live ? h("span", null, "Worth about ", h("strong", { text: live }), " in " + w.live_currency + " at today's rate") : null,
+                local ? h("span", null, h("strong", { text: local }), " at the time of the request") : null,
+                h("span", { text: num(w.diamonds) + " diamonds at " + money(w.usd_per_diamond, "USD") + " each" })),
+              h("hr", { class: "divider" }),
+              h("h3", { text: "Pay to" }),
+              h("div", { class: "panel-note" }),
+              payToPanel(w)),
+            h("section", { class: "panel" },
+              h("h3", { text: "User" }),
+              h("div", { class: "panel-note" }),
+              h("div", { class: "user-cell" },
+                avatar(w.user),
+                h("div", null, h("div", { class: "cell-main" }, userLink(w.user)), h("div", { class: "cell-sub", text: w.user.email }))))),
+          h("section", { class: "panel" },
+            h("h2", { text: "Progress" }),
+            h("div", { class: "panel-note" }),
+            timeline(w),
+            final
+              ? h("div", null,
+                h("p", { class: "muted", text: w.status === "completed" ? "This request has been paid. No further changes are possible." : "This request was rejected and the diamonds were refunded. No further changes are possible." }),
+                w.admin_note ? h("p", { class: "small", text: "Note: " + w.admin_note }) : null)
+              : h("div", null,
+                h("div", { class: "field" },
+                  h("label", { for: "wdNote", text: "Note for the user (optional)" }),
+                  note,
+                  h("div", { class: "hint", text: "Shown to the user, for example a transfer reference or the reason for a rejection." })),
+                actions))));
+    }
     return root;
   }
 
@@ -507,30 +739,35 @@
   // Live streams
   // ===========================================================================
   function viewStreams() {
-    const state = { page: 1, perPage: 25, status: "active" };
-    const root = h("div");
-    const body = h("div");
-    const select = filterSelect([
-      ["active", "Active (live or waiting to start)"], ["live", "Live only"], ["ended", "Ended"], ["all", "All"]
-    ], state.status, function (value) {
-      state.status = value;
-      state.page = 1;
-      load();
-    });
-    root.append(
-      h("div", { class: "page-head" }, h("h1", { text: "Live streams" }), refreshButton(function () { load(); })),
-      h("div", { class: "toolbar" }, select),
-      body);
+    var state = { page: 1, perPage: 25, status: "active" };
+    var root = h("div");
+    var segments = h("div", { class: "segments", role: "tablist" });
+    var body = h("div");
+    var filters = [["active", "Active"], ["live", "Live only"], ["ended", "Ended"], ["all", "All"]];
+    root.append(pageHead("Live streams", "Watch what is on air and end a stream if you need to.",
+      h("button", { class: "btn", type: "button", text: "Refresh", onclick: function () { load(); } })), segments, body);
+
+    function drawSegments() {
+      segments.replaceChildren.apply(segments, filters.map(function (f) {
+        return h("button", {
+          class: "segment" + (state.status === f[0] ? " active" : ""), type: "button", role: "tab",
+          "aria-selected": state.status === f[0] ? "true" : "false", text: f[1],
+          onclick: function () { state.status = f[0]; state.page = 1; drawSegments(); load(); }
+        });
+      }));
+    }
 
     function load(silent) {
       run(body, async function () {
-        const query = "?page=" + state.page + "&per_page=" + state.perPage + "&status=" + encodeURIComponent(state.status);
-        const d = await api("GET", "/live-streams" + query);
+        var query = "?page=" + state.page + "&per_page=" + state.perPage + "&status=" + encodeURIComponent(state.status);
+        var d = await api("GET", "/live-streams" + query);
+        if (!d.streams.length) {
+          return emptyState(state.status === "ended" ? "No ended streams" : "Nothing is on air", state.status === "ended" ? "Streams that finish will be listed here." : "Active streams show up here, and this list refreshes by itself.");
+        }
         return h("div", null,
           table([
-            { label: "ID", render: function (s) { return s.id; } },
-            { label: "Title", render: function (s) { return s.title; } },
-            { label: "Host", render: function (s) { return userLink(s.host); } },
+            { label: "Stream", render: function (s) { return h("div", null, h("div", { class: "cell-main", text: s.title }), h("div", { class: "cell-sub", text: "#" + s.id })); } },
+            { label: "Host", render: function (s) { return userCell(s.host); } },
             { label: "Status", render: function (s) { return badge(s.status); } },
             { label: "Viewers", num: true, render: function (s) { return num(s.viewer_count); } },
             { label: "Likes", num: true, render: function (s) { return num(s.like_count); } },
@@ -539,14 +776,18 @@
               label: "", render: function (s) {
                 if (s.status === "ended") return h("span", { class: "muted small", text: "Ended " + when(s.ended_at) });
                 return h("button", {
-                  class: "btn btn-danger btn-small", type: "button", text: "End stream",
+                  class: "btn btn-danger-outline btn-small", type: "button", text: "End stream",
                   onclick: async function (event) {
-                    const button = event.currentTarget;
-                    if (!window.confirm("End \"" + s.title + "\" for the host and everyone watching?")) return;
+                    var button = event.currentTarget;
+                    var yes = await confirmDialog({
+                      title: "End this stream?", message: "\"" + s.title + "\" will stop for the host and everyone watching. The host is told an administrator ended it.",
+                      confirmLabel: "End stream", danger: true
+                    });
+                    if (!yes) return;
                     button.disabled = true;
                     try {
                       await api("POST", "/live-streams/" + s.id + "/end");
-                      toast("Live stream #" + s.id + " ended.");
+                      toast("Stream #" + s.id + " ended.");
                       load();
                     } catch (error) {
                       toast(error.message, true);
@@ -556,10 +797,11 @@
                 });
               }
             }
-          ], d.streams, "No live streams here."),
+          ], d.streams),
           pager(state, d.total, load));
       }, silent);
     }
+    drawSegments();
     load();
 
     // Keep the list fresh while someone watches the active streams
@@ -573,110 +815,45 @@
   // ===========================================================================
   // Prices and settings
   // ===========================================================================
-  function ratesCard(d) {
-    const inputs = {};
-    const fields = d.settings.map(function (s) {
-      const input = h("input", {
-        class: "input", type: "text", value: s.value,
-        inputmode: s.kind === "int" ? "numeric" : "decimal"
+  function liveRatesPanel(rates) {
+    if (rates.available) {
+      return h("section", { class: "panel" },
+        h("div", { class: "panel-head" }, h("h2", { text: "Currency conversion" }), h("span", { class: "badge good", text: "Automatic" })),
+        h("p", { class: "panel-note", text: "Withdrawal amounts are converted into each user's own currency using live market rates, for " + num(rates.currencies) + " currencies worldwide. There is nothing to set up or keep updated." }),
+        h("p", { class: "small muted" },
+          rates.provider_updated_at ? "Rates last updated " + when(rates.provider_updated_at) + ". " : "",
+          h("a", { href: rates.attribution_url, target: "_blank", rel: "noopener noreferrer", text: "Rates by Exchange Rate API" }), "."));
+    }
+    return h("section", { class: "panel" },
+      h("div", { class: "panel-head" }, h("h2", { text: "Currency conversion" }), h("span", { class: "badge warn", text: "Rates unavailable" })),
+      h("p", { class: "panel-note", text: "Live exchange rates could not be loaded just now. Withdrawals still work, but local-currency amounts will be missing until the rates load again. The server tries again automatically." }));
+  }
+
+  function viewSettings() {
+    var root = h("div");
+    var body = h("div");
+    root.append(pageHead("Prices and settings", "Changes apply straight away, with no app update."), body);
+
+    run(body, async function () {
+      var d = await api("GET", "/settings");
+      var inputs = {};
+      var fields = d.settings.map(function (s) {
+        var input = h("input", { class: "input", type: "text", id: "set_" + s.name, value: s.value, inputmode: s.kind === "int" ? "numeric" : "decimal" });
+        inputs[s.name] = input;
+        return h("div", { class: "field" },
+          h("label", { for: "set_" + s.name, text: s.label }),
+          input,
+          h("div", { class: "hint", text: s.help + " Default: " + s.default + "." }));
       });
-      inputs[s.name] = input;
-      return h("div", { class: "field" },
-        h("label", { text: s.label }),
-        input,
-        h("div", { class: "hint", text: s.help + " Default: " + s.default + "." }));
-    });
-    const save = h("button", {
-      class: "btn btn-primary", type: "button", text: "Save changes",
-      onclick: async function () {
-        save.disabled = true;
-        try {
-          const payload = {};
-          Object.keys(inputs).forEach(function (name) { payload[name] = inputs[name].value.trim(); });
-          await api("PUT", "/settings", { settings: payload });
-          toast("Saved. The new values apply immediately.");
-          navigate();
-        } catch (error) {
-          toast(error.message, true);
-          save.disabled = false;
-        }
-      }
-    });
-    return h("div", { class: "card" }, h("h2", { text: "Rates and limits" }), fields, save);
-  }
-
-  function exchangeRatesCard(d) {
-    const code = h("input", { class: "input narrow", type: "text", maxlength: "3", placeholder: "NGN" });
-    const rate = h("input", { class: "input narrow", type: "text", inputmode: "decimal", placeholder: "1500" });
-    const add = h("button", {
-      class: "btn btn-primary", type: "button", text: "Save rate",
-      onclick: async function () {
-        const currency = code.value.trim().toLowerCase();
-        if (!/^[a-z]{3}$/.test(currency)) {
-          toast("Enter a 3-letter currency code, for example NGN.", true);
-          return;
-        }
-        add.disabled = true;
-        try {
-          const payload = {};
-          payload["usd_to_" + currency] = rate.value.trim();
-          await api("PUT", "/settings", { settings: payload });
-          toast("Exchange rate saved.");
-          navigate();
-        } catch (error) {
-          toast(error.message, true);
-          add.disabled = false;
-        }
-      }
-    });
-
-    return h("div", { class: "card" },
-      h("h2", { text: "Exchange rates" }),
-      h("p", { class: "muted small", text: "Used to show users what their withdrawal is worth in local currency. 1 USD = this many units." }),
-      table([
-        { label: "Currency", render: function (r) { return r.currency; } },
-        { label: "1 USD =", num: true, render: function (r) { return r.rate; } },
-        { label: "Updated", nowrap: true, render: function (r) { return when(r.updated_at); } },
-        {
-          label: "", render: function (r) {
-            return h("button", {
-              class: "btn btn-small", type: "button", text: "Remove",
-              onclick: async function () {
-                if (!window.confirm("Remove the " + r.currency + " exchange rate?")) return;
-                try {
-                  await api("DELETE", "/exchange-rates/" + encodeURIComponent(r.currency));
-                  toast("Exchange rate removed.");
-                  navigate();
-                } catch (error) {
-                  toast(error.message, true);
-                }
-              }
-            });
-          }
-        }
-      ], d.exchange_rates, "No exchange rates set yet."),
-      h("div", { class: "inline-form" },
-        h("div", { class: "field" }, h("label", { text: "Currency code" }), code),
-        h("div", { class: "field" }, h("label", { text: "1 USD =" }), rate),
-        add));
-  }
-
-  function packagesCard(d) {
-    const rows = d.packages.map(function (p) {
-      const coins = h("input", { class: "input narrow", type: "text", inputmode: "numeric", value: String(p.coins) });
-      const order = h("input", { class: "input narrow", type: "text", inputmode: "numeric", value: String(p.sort_order) });
-      const active = h("input", { type: "checkbox", checked: p.is_active });
-      const save = h("button", {
-        class: "btn btn-small btn-primary", type: "button", text: "Save",
+      var save = h("button", {
+        class: "btn btn-primary", type: "button", text: "Save changes",
         onclick: async function () {
           save.disabled = true;
           try {
-            await api("PUT", "/coin-packages/" + p.id, {
-              coins: coins.value.trim(),
-              sort_order: order.value.trim(),
-              is_active: active.checked
-            });
-            toast("Package " + p.product_id + " saved.");
+            var payload = {};
+            Object.keys(inputs).forEach(function (name) { payload[name] = inputs[name].value.trim(); });
+            await api("PUT", "/settings", { settings: payload });
+            toast("Settings saved.");
             navigate();
           } catch (error) {
             toast(error.message, true);
@@ -684,96 +861,183 @@
           }
         }
       });
-      return { p: p, coins: coins, order: order, active: active, save: save };
+      return h("div", null,
+        h("section", { class: "panel" },
+          h("div", { class: "panel-head" }, h("h2", { text: "Rates and limits" })),
+          h("div", { class: "form-grid" }, fields),
+          save),
+        liveRatesPanel(d.live_rates));
     });
-
-    const productId = h("input", { class: "input", type: "text", maxlength: "100", placeholder: "coins_50" });
-    const newCoins = h("input", { class: "input narrow", type: "text", inputmode: "numeric", placeholder: "50" });
-    const add = h("button", {
-      class: "btn btn-primary", type: "button", text: "Add package",
-      onclick: async function () {
-        add.disabled = true;
-        try {
-          await api("POST", "/coin-packages", { product_id: productId.value.trim(), coins: newCoins.value.trim() });
-          toast("Package added.");
-          navigate();
-        } catch (error) {
-          toast(error.message, true);
-          add.disabled = false;
-        }
-      }
-    });
-
-    return h("div", { class: "card" },
-      h("h2", { text: "Coin packages" }),
-      h("p", { class: "muted small", text: "The money users pay is set in Google Play Console. Here you choose how many coins each product gives. Product IDs must match the Play Console products. Packages that are not active are hidden from the app." }),
-      table([
-        { label: "Product ID", render: function (r) { return h("span", { class: "mono", text: r.p.product_id }); } },
-        { label: "Coins", render: function (r) { return r.coins; } },
-        { label: "Order", render: function (r) { return r.order; } },
-        { label: "Active", render: function (r) { return r.active; } },
-        { label: "", render: function (r) { return r.save; } }
-      ], rows, "No packages."),
-      h("h3", { text: "Add a package" }),
-      h("div", { class: "inline-form" },
-        h("div", { class: "field" }, h("label", { text: "Product ID" }), productId),
-        h("div", { class: "field" }, h("label", { text: "Coins" }), newCoins),
-        add));
-  }
-
-  function viewSettings() {
-    const root = h("div");
-    const rates = h("div");
-    const packages = h("div");
-    root.append(h("div", { class: "page-head" }, h("h1", { text: "Prices and settings" })), rates, packages);
-    run(rates, async function () {
-      const d = await api("GET", "/settings");
-      return h("div", null, ratesCard(d), exchangeRatesCard(d));
-    });
-    run(packages, async function () { return packagesCard(await api("GET", "/coin-packages")); });
     return root;
   }
 
   // ===========================================================================
-  // Navigation
+  // Coin packages
   // ===========================================================================
-  const TABS = {
-    overview: viewOverview,
-    users: viewUsers,
-    purchases: viewPurchases,
-    withdrawals: viewWithdrawals,
-    streams: viewStreams,
-    settings: viewSettings
+  function viewPackages() {
+    var root = h("div");
+    var body = h("div");
+    root.append(pageHead("Coin packages", "How many coins each store product gives."), body);
+
+    run(body, async function () {
+      var d = await api("GET", "/coin-packages");
+
+      var rows = d.packages.map(function (p) {
+        var coins = h("input", { class: "input narrow", type: "text", inputmode: "numeric", value: String(p.coins), "aria-label": "Coins for " + p.product_id });
+        var order = h("input", { class: "input narrow", type: "text", inputmode: "numeric", value: String(p.sort_order), "aria-label": "Order for " + p.product_id });
+        var active = h("input", { type: "checkbox", checked: p.is_active, "aria-label": p.product_id + " is active" });
+        var save = h("button", {
+          class: "btn btn-small btn-primary", type: "button", text: "Save",
+          onclick: async function () {
+            save.disabled = true;
+            try {
+              await api("PUT", "/coin-packages/" + p.id, { coins: coins.value.trim(), sort_order: order.value.trim(), is_active: active.checked });
+              toast("Package " + p.product_id + " saved.");
+              navigate();
+            } catch (error) {
+              toast(error.message, true);
+              save.disabled = false;
+            }
+          }
+        });
+        return { p: p, coins: coins, order: order, active: active, save: save };
+      });
+
+      var productId = h("input", { class: "input", type: "text", id: "newProduct", maxlength: "100", placeholder: "coins_500" });
+      var newCoins = h("input", { class: "input", type: "text", id: "newCoins", inputmode: "numeric", placeholder: "500" });
+      var add = h("button", {
+        class: "btn btn-primary", type: "button", text: "Add package",
+        onclick: async function () {
+          add.disabled = true;
+          try {
+            await api("POST", "/coin-packages", { product_id: productId.value.trim(), coins: newCoins.value.trim() });
+            toast("Package added.");
+            navigate();
+          } catch (error) {
+            toast(error.message, true);
+            add.disabled = false;
+          }
+        }
+      });
+
+      return h("div", null,
+        h("p", { class: "panel-note", text: "What users pay for a package is set in Google Play Console. Here you choose how many coins each product gives. Product IDs must match the ones in Play Console, and packages that are not active are hidden from the app." }),
+        rows.length
+          ? table([
+            { label: "Product ID", render: function (r) { return h("span", { class: "mono", text: r.p.product_id }); } },
+            { label: "Coins", render: function (r) { return r.coins; } },
+            { label: "Display order", render: function (r) { return r.order; } },
+            { label: "Active", render: function (r) { return r.active; } },
+            { label: "", render: function (r) { return r.save; } }
+          ], rows)
+          : emptyState("No packages yet", "Add your first package below."),
+        h("section", { class: "panel" },
+          h("div", { class: "panel-head" }, h("h2", { text: "Add a package" })),
+          h("div", { class: "form-grid" },
+            h("div", { class: "field" }, h("label", { for: "newProduct", text: "Product ID" }), productId, h("div", { class: "hint", text: "Letters, numbers, dots, dashes and underscores." })),
+            h("div", { class: "field" }, h("label", { for: "newCoins", text: "Coins" }), newCoins)),
+          add));
+    });
+    return root;
+  }
+
+  // ===========================================================================
+  // Navigation and routing
+  // ===========================================================================
+  var NAV = [
+    { key: "overview", label: "Overview", icon: "overview" },
+    { key: "users", label: "Users", icon: "users" },
+    { key: "purchases", label: "Coin purchases", icon: "coins" },
+    { key: "withdrawals", label: "Withdrawal requests", icon: "withdrawals", badge: true },
+    { key: "streams", label: "Live streams", icon: "streams" },
+    { group: "Configuration" },
+    { key: "settings", label: "Prices and settings", icon: "settings" },
+    { key: "packages", label: "Coin packages", icon: "packages" }
+  ];
+
+  var ROUTES = {
+    overview: function () { return viewOverview(); },
+    users: function (arg) { return arg ? viewUserDetail(arg) : viewUsers(); },
+    purchases: function () { return viewPurchases(); },
+    withdrawals: function (arg) { return arg ? viewWithdrawalDetail(arg) : viewWithdrawals(); },
+    streams: function () { return viewStreams(); },
+    settings: function () { return viewSettings(); },
+    packages: function () { return viewPackages(); }
   };
+
+  function buildNav() {
+    NAV.forEach(function (item) {
+      if (item.group) {
+        navBox.appendChild(h("div", { class: "nav-group", text: item.group }));
+        return;
+      }
+      navBox.appendChild(h("a", { class: "side-link", href: "#" + item.key, "data-key": item.key },
+        icon(item.icon), h("span", { class: "label", text: item.label }),
+        item.badge ? h("span", { class: "nav-badge", id: "pendingBadge", hidden: true, "aria-label": "pending requests" }) : null));
+    });
+    var logout = document.getElementById("logoutBtn");
+    logout.appendChild(icon("logout"));
+    logout.appendChild(h("span", { class: "label", text: "Sign out" }));
+  }
+
+  function setMenu(open) {
+    document.body.classList.toggle("nav-open", open);
+    menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    menuBtn.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+  }
 
   function navigate() {
     stopTimer();
-    const name = (window.location.hash || "#overview").replace("#", "").split("/")[0];
-    const key = TABS[name] ? name : "overview";
-    nav.querySelectorAll("a").forEach(function (link) {
-      link.classList.toggle("active", link.dataset.tab === key);
+    setMenu(false);
+    var parts = (window.location.hash || "#overview").slice(1).split("/");
+    var key = ROUTES[parts[0]] ? parts[0] : "overview";
+    var arg = parts[1] && /^[0-9]+$/.test(parts[1]) ? parts[1] : null;
+    navBox.querySelectorAll(".side-link").forEach(function (link) {
+      var active = link.getAttribute("data-key") === key;
+      link.classList.toggle("active", active);
+      if (active) {
+        link.setAttribute("aria-current", "page");
+        mobileTitle.textContent = link.querySelector(".label").textContent;
+      } else {
+        link.removeAttribute("aria-current");
+      }
     });
-    view.replaceChildren(TABS[key]());
+    view.replaceChildren(ROUTES[key](arg));
     window.scrollTo(0, 0);
   }
 
-  // Clicking the tab you are already on reloads it (also leaves a user's detail page)
-  nav.addEventListener("click", function (event) {
-    const link = event.target.closest("a");
-    if (link && link.getAttribute("href") === (window.location.hash || "#overview")) {
+  // Clicking the page you are already on reloads it
+  navBox.addEventListener("click", function (event) {
+    var link = event.target.closest("a");
+    if (!link) return;
+    if (link.getAttribute("href") === (window.location.hash || "#overview")) {
       event.preventDefault();
       navigate();
+    } else {
+      setMenu(false);
+    }
+  });
+
+  menuBtn.addEventListener("click", function () { setMenu(!document.body.classList.contains("nav-open")); });
+  scrim.addEventListener("click", function () { setMenu(false); });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && document.body.classList.contains("nav-open")) {
+      setMenu(false);
+      menuBtn.focus();
     }
   });
 
   document.getElementById("logoutBtn").addEventListener("click", async function () {
-    try { await api("POST", "/logout"); } catch (error) { /* going to the login page anyway */ }
+    try { await api("POST", "/logout"); } catch (error) { /* going to the sign-in page anyway */ }
     window.location.href = "/admin/login";
   });
 
+  buildNav();
   api("GET", "/me")
     .then(function (d) { document.getElementById("adminEmail").textContent = d.email; })
-    .catch(function () { /* a 401 already sends the browser to the login page */ });
+    .catch(function () { /* a 401 already sends the browser to the sign-in page */ });
+  refreshPendingBadge();
+  setInterval(refreshPendingBadge, 60000);
 
   window.addEventListener("hashchange", navigate);
   navigate();

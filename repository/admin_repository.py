@@ -207,23 +207,6 @@ def all_settings():
     return {row.name: row for row in AppSetting.query.all()}
 
 
-def exchange_rate_rows():
-    return (
-        AppSetting.query.filter(AppSetting.name.startswith("usd_to_", autoescape=True))
-        .order_by(AppSetting.name)
-        .all()
-    )
-
-
-def delete_setting(name):
-    row = db.session.get(AppSetting, name)
-    if not row:
-        return False
-    db.session.delete(row)
-    db.session.flush()
-    return True
-
-
 # ---------------------------------------------------------------------------
 # Coin packages (the caller commits)
 # ---------------------------------------------------------------------------

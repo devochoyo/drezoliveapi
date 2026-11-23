@@ -4,31 +4,42 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Admin Dashboard</title>
+  <meta name="color-scheme" content="light">
+  <title>Dreza Live Admin</title>
   <link rel="stylesheet" href="/admin/assets/admin.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-row">
-      <div class="brand">Admin</div>
-      <div class="top-actions">
-        <span id="adminEmail" class="muted small"></span>
-        <button id="logoutBtn" class="btn btn-ghost" type="button">Log out</button>
+  <div class="shell">
+    <aside id="sidebar" class="sidebar" aria-label="Main navigation">
+      <div class="side-brand">
+        <div class="logo" aria-hidden="true">D</div>
+        <div>
+          <div class="brand-name">Dreza Live</div>
+          <div class="brand-sub">Admin</div>
+        </div>
       </div>
+      <nav id="nav" class="side-nav"></nav>
+      <div class="side-foot">
+        <div id="adminEmail" class="admin-email"></div>
+        <button id="logoutBtn" class="side-link" type="button"></button>
+      </div>
+    </aside>
+    <div id="scrim" class="scrim"></div>
+
+    <div class="main">
+      <header class="mobilebar">
+        <button id="menuBtn" class="menu-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M3 6h18M3 12h18M3 18h18"></path>
+          </svg>
+        </button>
+        <span id="mobileTitle" class="mobile-title">Overview</span>
+      </header>
+      <main id="view" class="container" tabindex="-1"></main>
     </div>
-    <nav id="nav" class="nav">
-      <a href="#overview" data-tab="overview">Overview</a>
-      <a href="#users" data-tab="users">Users</a>
-      <a href="#purchases" data-tab="purchases">Coin purchases</a>
-      <a href="#withdrawals" data-tab="withdrawals">Withdrawals</a>
-      <a href="#streams" data-tab="streams">Live streams</a>
-      <a href="#settings" data-tab="settings">Prices &amp; settings</a>
-    </nav>
-  </header>
+  </div>
 
-  <main id="view" class="container"></main>
-  <div id="toast" class="toast" hidden></div>
-
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <script src="/admin/assets/admin.js"></script>
 </body>
 </html>

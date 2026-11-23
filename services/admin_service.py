@@ -30,7 +30,7 @@ from repository import (
     transaction_repository,
     wallet_repository,
 )
-from services import coin_service, live_stream_service, notification_service, payout_service
+from services import coin_service, exchange_rate_service, live_stream_service, notification_service, payout_service
 from services.api_service import ApiError
 
 SESSION_KEY = "admin_auth"
@@ -105,7 +105,6 @@ SETTING_DEFINITIONS = {
         "maximum": 100,
     },
 }
-EXCHANGE_RATE_NAME = re.compile(r"^usd_to_[a-z]{3}$")
 PRODUCT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.\-]{1,100}$")
 
 
@@ -315,6 +314,7 @@ def get_overview():
         return {"count": count, "usd": _money(usd)}
 
     return {
+        "pending_withdrawals": withdrawals("pending")["count"],
         "users": {
             "total": admin_repository.count_users(),
             "new_7d": admin_repository.count_users(now - timedelta(days=7)),
@@ -413,12 +413,37 @@ def _payment_method_dict(method):
     }
 
 
+def _indicative_local_amount(withdrawal, method):
+    """What the payout is worth in the user's currency at today's market rate (for the admin to pay).
+
+    Only for requests that still need paying. Returns (currency, amount text) or (None, None).
+    """
+    if withdrawal.status in ("completed", "rejected") or not method:
+        return None, None
+    currency = str(method.currency or "").upper()
+    rate = exchange_rate_service.get_rate(currency)
+    if not rate:
+        return None, None
+    amount = (Decimal(str(withdrawal.usd_amount)) * rate).quantize(Decimal("0.01"))
+    return currency, str(amount)
+
+
 def _withdrawal_dict(withdrawal, user, method):
     data = withdrawal.to_dict()
     data["allowed_statuses"] = list(WITHDRAWAL_TRANSITIONS.get(withdrawal.status, ()))
     data["user"] = _user_brief(user)
     data["payment_method"] = _payment_method_dict(method)
+    currency, amount = _indicative_local_amount(withdrawal, method)
+    data["live_currency"] = currency
+    data["live_local_amount"] = amount
     return data
+
+
+def get_withdrawal(withdrawal_id):
+    row = admin_repository.get_withdrawal_row(withdrawal_id)
+    if not row:
+        raise ApiError("Withdrawal not found.", 404)
+    return {"withdrawal": _withdrawal_dict(*row)}
 
 
 def list_withdrawals(status, page, per_page):
@@ -459,8 +484,7 @@ def update_withdrawal(withdrawal_id, new_status, note):
     notification_service.create_notification(user_id, "withdrawal_update", title, body[:300])
     db.session.commit()
 
-    row = admin_repository.get_withdrawal_row(withdrawal_id)
-    return {"withdrawal": _withdrawal_dict(*row)}
+    return get_withdrawal(withdrawal_id)
 
 
 # ===========================================================================
@@ -527,11 +551,8 @@ def get_settings():
                 "is_custom": row is not None,
             }
         )
-    rates = [
-        {"currency": row.name[len("usd_to_"):].upper(), "rate": row.value, "updated_at": iso(row.updated_at)}
-        for row in admin_repository.exchange_rate_rows()
-    ]
-    return {"settings": settings, "exchange_rates": rates}
+    # Currency conversion is automatic (live market rates), so there is nothing to type in here
+    return {"settings": settings, "live_rates": exchange_rate_service.get_status()}
 
 
 def update_settings(data):
@@ -550,23 +571,11 @@ def update_settings(data):
                 cleaned[name] = _parse_decimal(
                     raw_value, definition["label"], definition["places"], definition["maximum"]
                 )
-        elif EXCHANGE_RATE_NAME.match(name):
-            cleaned[name] = _parse_decimal(raw_value, "Exchange rate", 6, "1000000000")
         else:
             raise ApiError(f"Unknown setting: {name}", 400)
 
     for name, value in cleaned.items():
         wallet_repository.set_setting(name, value)
-    db.session.commit()
-    return get_settings()
-
-
-def delete_exchange_rate(code):
-    code = str(code or "").strip().lower()
-    if not re.match(r"^[a-z]{3}$", code):
-        raise ApiError("Currency must be a 3-letter code.", 400)
-    if not admin_repository.delete_setting("usd_to_" + code):
-        raise ApiError("No exchange rate is set for that currency.", 404)
     db.session.commit()
     return get_settings()
 

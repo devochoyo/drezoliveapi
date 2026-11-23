@@ -141,6 +141,12 @@ def admin_api_withdrawals():
     )
 
 
+@admin_bp.route("/admin/api/withdrawals/<int:withdrawal_id>", methods=["GET"])
+@admin_required
+def admin_api_withdrawal(withdrawal_id):
+    return success_response("Withdrawal loaded.", admin_service.get_withdrawal(withdrawal_id))
+
+
 @admin_bp.route("/admin/api/withdrawals/<int:withdrawal_id>/status", methods=["POST"])
 @admin_required
 def admin_api_withdrawal_status(withdrawal_id):
@@ -180,12 +186,6 @@ def admin_api_settings():
 @admin_required
 def admin_api_update_settings():
     return success_response("Settings saved.", admin_service.update_settings(get_json_body()))
-
-
-@admin_bp.route("/admin/api/exchange-rates/<code>", methods=["DELETE"])
-@admin_required
-def admin_api_delete_exchange_rate(code):
-    return success_response("Exchange rate removed.", admin_service.delete_exchange_rate(code))
 
 
 @admin_bp.route("/admin/api/coin-packages", methods=["GET"])

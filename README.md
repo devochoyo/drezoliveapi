@@ -416,7 +416,7 @@ Only **diamonds** can be withdrawn.
 ```json
 { "diamonds": 50, "usd_per_diamond": "0.20", "usd_amount": "10.00", "currency": "NGN", "exchange_rate": "1500", "local_amount": "15000.00" }
 ```
-`local_amount` is `null` when no exchange rate is configured for that currency (see *Settings* below).
+`local_amount` is `null` for USD, or when live exchange rates could not be loaded at that moment (see *Settings* below).
 
 ### GET `/payouts/payment-methods`  ·  POST `/payouts/payment-methods`  ·  PUT `/payouts/payment-methods/<id>`
 ```json
@@ -485,7 +485,10 @@ Changes apply immediately, with no app update.
 | `usd_per_diamond` | 0.20 | withdrawal value of 1 diamond in USD |
 | `max_participants` | 9 | host + guests on stage (applies to new streams) |
 | `referral_percent` | 5 | % of a referred user's first coin purchase paid to the person who referred them |
-| `usd_to_<code>` e.g. `usd_to_ngn` | not set | exchange rate for local-currency previews (`1500` means 1 USD = 1500 NGN) |
+
+Currency conversion is **automatic and worldwide**: there are no per-currency rates to maintain. `services/exchange_rate_service.py`
+loads live market rates (free ExchangeRate-API open endpoint, no key needed, 150+ currencies), keeps them in memory for 6 hours
+and falls back to the last good rates if the provider is down. Rates By [Exchange Rate API](https://www.exchangerate-api.com).
 
 Example:
 ```sql
@@ -600,13 +603,19 @@ Restart the server after changing them. Changing `ADMIN_PASSWORD` logs the admin
 ### What it does
 | Page | What you can do |
 |---|---|
-| Overview | Total users, live streams now, coins purchased (all time / today / 7 / 30 days), withdrawals waiting and paid. |
+The navigation is a sidebar on desktop and a hamburger menu on phones and tablets.
+
+| Page | What you can do |
+|---|---|
+| Overview | Total users, live streams now, coins purchased (all time / today / 7 / 30 days), and a shortcut to withdrawal requests when any are waiting. |
 | Users | Search and list users with their coins, flowers, diamonds and total coins purchased. Open a user for wallet history, purchases and withdrawals. |
 | Coin purchases | Total coins purchased, totals per package, and every verified purchase (searchable). |
-| Withdrawals | Full bank details (with copy buttons) so you can pay manually, then move each request: `pending` → `approved` → `processing` → `completed`, or `rejected` (diamonds are refunded). The user gets a notification at each step. Completed and rejected requests are final. |
+| Withdrawal requests | A list of requests (filter by status; a badge in the sidebar counts the pending ones). Click a request to open its details: full bank details with copy buttons so you can pay manually, then move it `pending` → `approved` → `processing` → `completed`, or `rejected` (diamonds are refunded). The user gets a notification at each step. Completed and rejected requests are final. |
 | Live streams | Active streams with viewers and likes (auto-refreshes). **End stream** closes it for the host and every viewer, the same as the host pressing End. |
-| Prices & settings | Coins per flower, diamonds per flower, flowers per diamond, USD value of a diamond, max people on stage, referral %, exchange rates (e.g. NGN) and the number of coins in each coin package. |
+| Prices & settings | Coins per flower, diamonds per flower, flowers per diamond, USD value of a diamond, max people on stage and referral %. Also shows whether live currency rates are working. |
+| Coin packages | The number of coins each store product gives, and which packages are active. |
 
+Currency conversion is automatic (live market rates for every country), so nothing needs to be typed in for exchange rates.
 The real-money price of a coin package is set in Google Play Console; the dashboard only changes how many coins a package gives.
 
 ### Security
@@ -619,7 +628,7 @@ The real-money price of a coin package is set in Google Play Console; the dashbo
 ### Admin endpoints (all JSON, all need the admin session)
 `POST /admin/api/login`, `POST /admin/api/logout`, `GET /admin/api/me`, `GET /admin/api/overview`,
 `GET /admin/api/users?search=&page=&per_page=`, `GET /admin/api/users/<id>`, `GET /admin/api/purchases?search=`,
-`GET /admin/api/withdrawals?status=`, `POST /admin/api/withdrawals/<id>/status` (`{ "status", "note" }`),
+`GET /admin/api/withdrawals?status=`, `GET /admin/api/withdrawals/<id>`, `POST /admin/api/withdrawals/<id>/status` (`{ "status", "note" }`),
 `GET /admin/api/live-streams?status=active|live|ended|all`, `POST /admin/api/live-streams/<id>/end`,
-`GET|PUT /admin/api/settings`, `DELETE /admin/api/exchange-rates/<code>`,
+`GET|PUT /admin/api/settings`,
 `GET|POST /admin/api/coin-packages`, `PUT /admin/api/coin-packages/<id>`.
