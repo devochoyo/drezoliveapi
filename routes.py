@@ -13,6 +13,7 @@ from blueprint import (
     messages_bp,
     notifications_bp,
     payouts_bp,
+    posts_bp,
     purchases_bp,
     referrals_bp,
     users_bp,
@@ -29,6 +30,7 @@ from services import (
     notification_service,
     payment_method_service,
     payout_service,
+    post_service,
     profile_service,
     purchase_service,
     referral_service,
@@ -488,3 +490,83 @@ def referrals_summary():
 def referrals_list():
     page, per_page = get_pagination()
     return success_response("Referrals loaded.", referral_service.list_referrals(get_current_user_id(), page, per_page))
+
+
+# ===========================================================================
+# HOME FEED  /api/v1/posts
+# ===========================================================================
+@posts_bp.route("/feed", methods=["GET"])
+@jwt_required()
+def posts_feed():
+    page, per_page = get_pagination(default_per_page=10, max_per_page=30)
+    return success_response("Feed loaded.", post_service.get_feed(get_current_user_id(), page, per_page))
+
+
+@posts_bp.route("", methods=["POST"])
+@jwt_required()
+def posts_create():
+    # multipart/form-data: "caption" (text) and "images" (0-10 files).  JSON {"caption": "..."} also works.
+    if (request.mimetype or "").startswith("multipart/"):
+        caption = request.form.get("caption", "")
+        files = request.files.getlist("images")
+    else:
+        caption = get_optional_json_body().get("caption", "")
+        files = []
+    return success_response("Post created.", post_service.create_post(get_current_user_id(), caption, files), 201)
+
+
+@posts_bp.route("/<int:post_id>", methods=["GET"])
+@jwt_required()
+def posts_get(post_id):
+    return success_response("Post loaded.", post_service.get_post(post_id, get_current_user_id()))
+
+
+@posts_bp.route("/<int:post_id>", methods=["DELETE"])
+@jwt_required()
+def posts_delete(post_id):
+    return success_response("Post deleted.", post_service.delete_post(post_id, get_current_user_id()))
+
+
+@posts_bp.route("/<int:post_id>/like", methods=["POST"])
+@jwt_required()
+def posts_like(post_id):
+    return success_response("Post liked.", post_service.like_post(post_id, get_current_user_id()))
+
+
+@posts_bp.route("/<int:post_id>/like", methods=["DELETE"])
+@jwt_required()
+def posts_unlike(post_id):
+    return success_response("Like removed.", post_service.unlike_post(post_id, get_current_user_id()))
+
+
+@posts_bp.route("/<int:post_id>/comments", methods=["GET"])
+@jwt_required()
+def posts_comments_list(post_id):
+    page, per_page = get_pagination(default_per_page=20, max_per_page=50)
+    return success_response(
+        "Comments loaded.", post_service.list_comments(post_id, get_current_user_id(), page, per_page)
+    )
+
+
+@posts_bp.route("/<int:post_id>/comments", methods=["POST"])
+@jwt_required()
+def posts_comments_add(post_id):
+    data = get_json_body()
+    require_fields(data, ["text"])
+    return success_response("Comment added.", post_service.add_comment(post_id, get_current_user_id(), data["text"]), 201)
+
+
+@posts_bp.route("/<int:post_id>/comments/<int:comment_id>", methods=["DELETE"])
+@jwt_required()
+def posts_comments_delete(post_id, comment_id):
+    return success_response(
+        "Comment deleted.", post_service.delete_comment(post_id, comment_id, get_current_user_id())
+    )
+
+
+@posts_bp.route("/images/<path:filename>", methods=["GET"])
+def posts_get_image(filename):
+    # Public on purpose: Image.network cannot send a token. Names are random.
+    response = send_from_directory(post_service.image_folder(), filename)
+    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response

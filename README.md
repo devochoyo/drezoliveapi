@@ -513,6 +513,9 @@ services/               business logic (videosdk_service.py is the only file tha
 migrations/             managed by Flask-Migrate
 ```
 
+Home feed posts live in `model/model.py` (Post, PostImage, PostLike, PostComment), `repository/post_repository.py`,
+`services/post_service.py` and the `/api/v1/posts` routes (section 18).
+
 ## 15. How money safety works
 
 - Wallet rows are locked (`SELECT ... FOR UPDATE`) before any balance change, and everything commits or rolls back together.
@@ -632,3 +635,53 @@ The real-money price of a coin package is set in Google Play Console; the dashbo
 `GET /admin/api/live-streams?status=active|live|ended|all`, `POST /admin/api/live-streams/<id>/end`,
 `GET|PUT /admin/api/settings`,
 `GET|POST /admin/api/coin-packages`, `PUT /admin/api/coin-packages/<id>`.
+
+## 18. Home feed posts  `/api/v1/posts`
+
+The Home screen is a social feed: posts (text and/or pictures) with likes and comments, and a "Live now"
+section placed right after the first post. After pulling this update run `flask --app app db upgrade`
+(adds the `posts`, `post_images`, `post_likes` and `post_comments` tables).
+
+Pictures are saved in `UPLOAD_FOLDER/posts` (same rules as profile pictures: JPG, PNG or WEBP, real file
+signature checked). Max 10 pictures per post, 8 MB each. On hosts with a temporary disk (e.g. Render free
+tier) use a persistent disk for `UPLOAD_FOLDER`, otherwise pictures disappear on redeploy.
+
+### GET `/posts/feed?page=1&per_page=10`  (Home feed)
+```json
+{ "data": { "items": [
+    { "type": "post", "post": { "id": 7, "user": {"id": 3, "username": "amy", "full_name": "Amy", "avatar_url": null, "is_following": true},
+        "caption": "Hello", "images": [{"id": 1, "url": "https://.../api/v1/posts/images/post3_ab12.jpg"}],
+        "like_count": 12, "like_display": "12", "comment_count": 2, "comment_display": "2",
+        "is_liked": false, "is_mine": false, "created_at": "2026-11-26T10:00:00Z" } },
+    { "type": "live_section", "streams": [ /* same shape as GET /live/streams items */ ] },
+    { "type": "post", "post": { } } ],
+  "page": 1, "per_page": 10, "has_more": true } }
+```
+* The feed is **suggested**, not just newest first. Each post from the last 30 days gets a score:
+  `(likes + 2 x comments + 3) / (age_in_hours + 2) ^ 1.4`, x1.8 if you follow the author, x1.2 for your own posts,
+  x1.1 if it has pictures, and a small +-15% variety that changes every 30 minutes (so the feed feels fresh but
+  does not reshuffle while you scroll). Blocked users (both directions) never appear.
+* `live_section` appears **only on page 1**, right after the first post (first item if there are no posts).
+  Live streams of people you follow come first, then bigger audiences. It is left out when nobody is live.
+  Tapping a live card opens the normal live viewer (`POST /live/streams/<id>/join`).
+
+### POST `/posts`  (create)
+`multipart/form-data` with `caption` (optional text, max 2000) and `images` (0 to 10 files). JSON `{ "caption": "..." }`
+also works for text-only posts. At least a caption or one picture is required. Returns the post (201).
+
+### GET `/posts/<id>`  ·  DELETE `/posts/<id>`  (only the author)
+
+### POST `/posts/<id>/like`  ·  DELETE `/posts/<id>/like`
+Both are idempotent. Return `{ "post_id", "is_liked", "like_count", "like_display" }`.
+
+### GET `/posts/<id>/comments?page=1&per_page=20`  (newest first)
+`{ "comments": [ { "id", "post_id", "user": {...}, "text", "created_at" } ], "comment_count", "page", "per_page", "has_more" }`
+
+### POST `/posts/<id>/comments`  `{ "text": "Nice!" }`  (max 500 characters)
+Returns the comment plus the new `comment_count`. DELETE `/posts/<id>/comments/<comment_id>` can be used by the
+comment's author or the post's author.
+
+### GET `/posts/images/<filename>`  (public, cached)
+
+Notifications: the post's author gets a `post_like` or `post_comment` notification (and the real-time
+`notification:new` event) when someone else likes or comments.

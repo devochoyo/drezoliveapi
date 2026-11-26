@@ -12,6 +12,7 @@ User 1--* Purchase (Google Play coin purchases)
 User 1--* User (referrals: referred_by -> the people this user invited), User 1--* ReferralReward
 LiveStream 1--* Gift (flowers sent: sender -> recipient)
 User 1--* PaymentMethod, User 1--* Withdrawal
+User 1--* Post, Post 1--* PostImage, Post 1--* PostLike, Post 1--* PostComment (Home feed posts)
 """
 from datetime import datetime, timezone
 
@@ -518,3 +519,55 @@ class Withdrawal(db.Model):
             "created_at": iso(self.created_at),
             "updated_at": iso(self.updated_at),
         }
+
+
+# ---------------------------------------------------------------------------
+# Home feed posts (text and/or pictures, with likes and comments)
+# ---------------------------------------------------------------------------
+class Post(db.Model):
+    __tablename__ = "posts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    caption = db.Column(db.Text)  # may be empty when the post has pictures
+    like_count = db.Column(db.Integer, nullable=False, default=0)  # kept in step with post_likes
+    comment_count = db.Column(db.Integer, nullable=False, default=0)  # kept in step with post_comments
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+
+    user = db.relationship("User", backref="posts")
+    images = db.relationship(
+        "PostImage", backref="post", order_by="PostImage.position", cascade="all, delete-orphan"
+    )
+
+
+class PostImage(db.Model):
+    __tablename__ = "post_images"
+
+    id = db.Column(db.Integer, primary_key=True)
+    post_id = db.Column(db.Integer, db.ForeignKey("posts.id", ondelete="CASCADE"), nullable=False, index=True)
+    filename = db.Column(db.String(120), nullable=False)  # file inside UPLOAD_FOLDER/posts
+    position = db.Column(db.Integer, nullable=False, default=0)  # order inside the post
+
+
+class PostLike(db.Model):
+    __tablename__ = "post_likes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    post_id = db.Column(db.Integer, db.ForeignKey("posts.id", ondelete="CASCADE"), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    # One like per person per post
+    __table_args__ = (db.UniqueConstraint("post_id", "user_id", name="uq_post_likes_post_user"),)
+
+
+class PostComment(db.Model):
+    __tablename__ = "post_comments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    post_id = db.Column(db.Integer, db.ForeignKey("posts.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    text = db.Column(db.String(500), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    user = db.relationship("User")
