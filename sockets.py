@@ -12,6 +12,9 @@ Server -> client events are listed in README.md (section 15).
 """
 import functools
 import logging
+import time
+
+import jwt as pyjwt
 
 from flask import current_app, request
 from flask_jwt_extended import decode_token
@@ -44,6 +47,21 @@ def _refuse(log_message, reason, *log_args):
     raise ConnectionRefusedError(reason)
 
 
+def _describe_token(token):
+    """Debug info for the console: when the token was issued/expires compared with the server clock (no secrets)."""
+    try:
+        claims = pyjwt.decode(token, options={"verify_signature": False})
+        now = int(time.time())
+        exp, iat = claims.get("exp"), claims.get("iat")
+        return "user=%s type=%s age=%ss expired_by=%ss" % (
+            claims.get("sub"), claims.get("type"),
+            now - iat if isinstance(iat, (int, float)) else "?",
+            now - exp if isinstance(exp, (int, float)) else "?",
+        )
+    except Exception as error:
+        return "unreadable token (%s)" % type(error).__name__
+
+
 def _authenticate(auth):
     """Returns the user card for a valid access token. Otherwise refuses the connection
     with a clear reason (logged on the server and sent to the app)."""
@@ -56,6 +74,7 @@ def _authenticate(auth):
     try:
         claims = decode_token(token)
     except Exception as error:  # expired, tampered, malformed...
+        logger.warning("Socket token details: %s", _describe_token(token))
         _refuse("token invalid/expired (%s: %s)", "token_invalid: token is expired or invalid", type(error).__name__, error)
     if claims.get("type") != "access":
         _refuse("token type is %r, not 'access'", "wrong_token_type: an access token is required", claims.get("type"))
