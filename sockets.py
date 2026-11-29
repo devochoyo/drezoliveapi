@@ -16,6 +16,7 @@ import logging
 from flask import current_app, request
 from flask_jwt_extended import decode_token
 from flask_socketio import emit, join_room, leave_room
+from socketio.exceptions import ConnectionRefusedError
 
 from extensions import db, socketio
 from model.model import iso, utcnow
@@ -36,23 +37,38 @@ def _ack_error(message, error_code=None):
     return body
 
 
+def _refuse(log_message, reason, *log_args):
+    """Logs the real reason on the server console and refuses the connection.
+    The reason text is also sent to the app (it shows it in the connect error)."""
+    logger.warning("Socket rejected: " + log_message, *log_args)
+    raise ConnectionRefusedError(reason)
+
+
 def _authenticate(auth):
-    """Returns the user card for a valid access token, otherwise None."""
+    """Returns the user card for a valid access token. Otherwise refuses the connection
+    with a clear reason (logged on the server and sent to the app)."""
     token = auth.get("token") if isinstance(auth, dict) else None
     token = token or request.args.get("token")
     if not token or not isinstance(token, str):
-        return None
+        _refuse("no token received (auth type: %s)", "token_missing: no access token was sent", type(auth).__name__)
     if token.lower().startswith("bearer "):
         token = token[7:]
     try:
         claims = decode_token(token)
-        if claims.get("type") != "access":
-            return None
+    except Exception as error:  # expired, tampered, malformed...
+        _refuse("token invalid/expired (%s: %s)", "token_invalid: token is expired or invalid", type(error).__name__, error)
+    if claims.get("type") != "access":
+        _refuse("token type is %r, not 'access'", "wrong_token_type: an access token is required", claims.get("type"))
+    try:
         user = user_repository.get_user_by_id(int(claims["sub"]))
-    except Exception:  # expired, tampered, malformed...
-        return None
-    if not user or not user.is_active:
-        return None
+    except Exception:
+        logger.exception("Socket rejected: database error while loading the user")
+        db.session.rollback()
+        raise ConnectionRefusedError("server_error: database error while checking your login")
+    if not user:
+        _refuse("user %s not found", "user_not_found: this account no longer exists", claims.get("sub"))
+    if not user.is_active:
+        _refuse("user %s is deactivated", "account_disabled: this account has been disabled", user.id)
     return profile_service.user_brief(user)
 
 
@@ -86,9 +102,7 @@ def _event(func):
 # --- Connection ---------------------------------------------------------------
 @socketio.on("connect")
 def on_connect(auth=None):
-    user = _authenticate(auth)
-    if user is None:
-        return False  # refuses the connection
+    user = _authenticate(auth)  # refuses the connection (with a reason) when the login is not valid
     realtime_service.register(request.sid, user)
     join_room(realtime_service.user_room(user["id"]))
     try:
