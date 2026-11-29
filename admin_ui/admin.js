@@ -942,11 +942,126 @@
   }
 
   // ===========================================================================
+  // Credit user (manually add coins to a user's wallet)
+  // ===========================================================================
+  // Asks for the number of coins. Shows an error inside the dialog if the server refuses.
+  // Resolves with the server answer after a successful credit, or null if cancelled.
+  function creditDialog(user) {
+    return new Promise(function (resolve) {
+      var previous = document.activeElement;
+      var input = h("input", { class: "input", type: "number", min: "1", step: "1", inputmode: "numeric", placeholder: "e.g. 100", id: "creditCoins" });
+      var errorBox = h("div", { class: "modal-error", hidden: true, role: "alert" });
+      var cancel = h("button", { class: "btn", type: "button", text: "Cancel" });
+      var ok = h("button", { class: "btn btn-primary", type: "button", text: "Credit" });
+      var card = h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Credit " + user.full_name },
+        h("h2", { text: "Credit " + user.full_name }),
+        h("p", { text: "@" + user.username + " currently has " + num(user.coins) + " coins." }),
+        errorBox,
+        h("div", { class: "field" }, h("label", { for: "creditCoins", text: "Number of coins" }), input),
+        h("div", { class: "modal-actions" }, cancel, ok));
+      var overlay = h("div", { class: "modal-overlay" }, card);
+      var busy = false;
+
+      function close(result) {
+        document.removeEventListener("keydown", onKey);
+        overlay.remove();
+        if (previous && previous.focus) previous.focus();
+        resolve(result);
+      }
+      function onKey(event) { if (event.key === "Escape" && !busy) close(null); }
+
+      function showSuccess(coins, data) {
+        card.replaceChildren(h("div", { class: "modal-success" },
+          h("div", { class: "tick" }, icon("check", 28)),
+          h("h2", { text: "Coins credited" }),
+          h("p", { text: num(coins) + " coins were added to " + user.full_name + ". New balance: " + num(data.coins) + " coins." }),
+          h("div", { class: "modal-actions" }, (function () {
+            var done = h("button", { class: "btn btn-primary", type: "button", text: "Done" });
+            done.addEventListener("click", function () { close(data); });
+            setTimeout(function () { done.focus(); }, 0);
+            return done;
+          })())));
+      }
+
+      async function submit() {
+        if (busy) return;
+        var text = input.value.trim();
+        if (!/^[0-9]+$/.test(text) || Number(text) < 1) {
+          errorBox.textContent = "Enter a whole number of coins, 1 or more.";
+          errorBox.hidden = false;
+          input.focus();
+          return;
+        }
+        busy = true;
+        ok.disabled = true;
+        cancel.disabled = true;
+        ok.textContent = "Crediting...";
+        errorBox.hidden = true;
+        try {
+          var data = await api("POST", "/users/" + user.id + "/credit-coins", { coins: Number(text) });
+          showSuccess(Number(text), data);
+        } catch (error) {
+          errorBox.textContent = error.message;
+          errorBox.hidden = false;
+          ok.disabled = false;
+          cancel.disabled = false;
+          ok.textContent = "Credit";
+        }
+        busy = false;
+      }
+
+      cancel.addEventListener("click", function () { close(null); });
+      ok.addEventListener("click", submit);
+      input.addEventListener("keydown", function (event) { if (event.key === "Enter") { event.preventDefault(); submit(); } });
+      overlay.addEventListener("click", function (event) { if (event.target === overlay && !busy) close(null); });
+      document.addEventListener("keydown", onKey);
+      document.body.appendChild(overlay);
+      input.focus();
+    });
+  }
+
+  function viewCreditUser() {
+    var state = { page: 1, perPage: 25, search: "" };
+    var root = h("div");
+    var body = h("div");
+    root.append(pageHead("Credit user", "Find a user and add coins to their wallet."), searchBar(state, "Search by name, username, email or ID", load), body);
+
+    function load() {
+      run(body, async function () {
+        var query = "?page=" + state.page + "&per_page=" + state.perPage + "&search=" + encodeURIComponent(state.search);
+        var d = await api("GET", "/users" + query);
+        if (!d.users.length) {
+          return emptyState(state.search ? "No users match your search" : "No users yet", state.search ? "Try a different name, email or ID." : "People will appear here after they sign up.");
+        }
+        return h("div", null,
+          table([
+            { label: "User", render: userCell },
+            { label: "Coins", num: true, render: function (u) { return num(u.coins); } },
+            { label: "", render: function (u) {
+              return h("button", {
+                class: "btn btn-primary btn-small", type: "button", text: "Credit", disabled: !u.is_active,
+                title: u.is_active ? null : "This account is disabled",
+                onclick: async function () {
+                  var result = await creditDialog(u);
+                  if (result) load();
+                }
+              });
+            } }
+          ], d.users),
+          pager(state, d.total, load));
+      });
+    }
+    load();
+    return root;
+  }
+
+  // ===========================================================================
   // Navigation and routing
   // ===========================================================================
   var NAV = [
     { key: "overview", label: "Overview", icon: "overview" },
     { key: "users", label: "Users", icon: "users" },
+    { key: "credit", label: "Credit user", icon: "coins" },
     { key: "purchases", label: "Coin purchases", icon: "coins" },
     { key: "withdrawals", label: "Withdrawal requests", icon: "withdrawals", badge: true },
     { key: "streams", label: "Live streams", icon: "streams" },
@@ -958,6 +1073,7 @@
   var ROUTES = {
     overview: function () { return viewOverview(); },
     users: function (arg) { return arg ? viewUserDetail(arg) : viewUsers(); },
+    credit: function () { return viewCreditUser(); },
     purchases: function () { return viewPurchases(); },
     withdrawals: function (arg) { return arg ? viewWithdrawalDetail(arg) : viewWithdrawals(); },
     streams: function () { return viewStreams(); },

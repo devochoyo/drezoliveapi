@@ -309,6 +309,11 @@ tr.clickable:hover td { background: #faf9fe; }
 .modal { background: #fff; border-radius: 16px; max-width: 440px; width: 100%; padding: 24px; box-shadow: 0 20px 60px rgba(10, 8, 25, .35); }
 .modal h2 { font-size: 18px; margin-bottom: 8px; }
 .modal p { color: var(--muted); margin-bottom: 20px; }
+.modal .field { margin-bottom: 14px; }
+.modal-error { background: #fdecec; color: var(--bad); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; font-size: 14px; }
+.modal-success { text-align: center; }
+.modal-success .tick { width: 56px; height: 56px; border-radius: 50%; background: #e3f6ec; color: #138a4d; display: grid; place-items: center; margin: 0 auto 14px; }
+.modal-success .modal-actions { justify-content: center; }
 .modal-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
 
 /* ---------- toast ---------- */

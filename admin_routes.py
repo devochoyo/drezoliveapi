@@ -122,6 +122,14 @@ def admin_api_user(user_id):
     return success_response("User loaded.", admin_service.get_user(user_id))
 
 
+@admin_bp.route("/admin/api/users/<int:user_id>/credit-coins", methods=["POST"])
+@admin_required
+def admin_api_credit_coins(user_id):
+    data = get_json_body()
+    result = admin_service.credit_user_coins(user_id, data.get("coins"))
+    return success_response("Coins credited.", result)
+
+
 @admin_bp.route("/admin/api/purchases", methods=["GET"])
 @admin_required
 def admin_api_purchases():

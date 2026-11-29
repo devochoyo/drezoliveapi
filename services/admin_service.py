@@ -30,7 +30,14 @@ from repository import (
     transaction_repository,
     wallet_repository,
 )
-from services import coin_service, exchange_rate_service, live_stream_service, notification_service, payout_service
+from services import (
+    coin_service,
+    exchange_rate_service,
+    live_stream_service,
+    notification_service,
+    payout_service,
+    wallet_service,
+)
 from services.api_service import ApiError
 
 SESSION_KEY = "admin_auth"
@@ -369,6 +376,32 @@ def get_user(user_id):
         }
     )
     return data
+
+
+MAX_ADMIN_CREDIT = 10_000_000  # most coins one manual credit may add (protects against a typo)
+
+
+def credit_user_coins(user_id, coins):
+    """Adds coins to a user's wallet by hand. Shows up in the user's history as 'admin_credit'
+    and the user gets a notification. Everything is saved in one database transaction."""
+    amount = _parse_int(coins, "Coins", minimum=1, maximum=MAX_ADMIN_CREDIT)
+    user = admin_repository.get_user_row(user_id)
+    if not user:
+        raise ApiError("User not found.", 404)
+    if not user[0].is_active:
+        raise ApiError("This account is disabled, so it cannot be credited.", 409, "account_disabled")
+
+    wallet = wallet_service.lock_wallets([user_id])[user_id]  # locks the balance while we change it
+    reference = wallet_service.new_reference("admin_credit")
+    coin_service.add_coins(wallet, amount, "admin_credit", reference, "Coins credited by admin")
+    notification_service.create_notification(
+        user_id, "coins_credited", "Coins added", f"{amount:,} coins were added to your wallet."
+    )
+    db.session.commit()
+
+    result = get_user(user_id)
+    result["credited"] = amount
+    return result
 
 
 # ===========================================================================
