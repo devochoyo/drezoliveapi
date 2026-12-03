@@ -42,9 +42,9 @@ def _ack_error(message, error_code=None):
 
 def _refuse(log_message, reason, *log_args):
     """Logs the real reason on the server console and refuses the connection.
-    The reason text is also sent to the app (it shows it in the connect error)."""
-    logger.warning("Socket rejected: " + log_message, *log_args)
-    raise ConnectionRefusedError(reason)
+    Only a short code goes to the app; the details stay in the server log."""
+    logger.warning("Socket rejected: " + log_message + " [%s]", *log_args, reason)
+    raise ConnectionRefusedError(reason.split(":", 1)[0].strip())
 
 
 def _describe_token(token):
@@ -83,7 +83,7 @@ def _authenticate(auth):
     except Exception:
         logger.exception("Socket rejected: database error while loading the user")
         db.session.rollback()
-        raise ConnectionRefusedError("server_error: database error while checking your login")
+        raise ConnectionRefusedError("server_error")
     if not user:
         _refuse("user %s not found", "user_not_found: this account no longer exists", claims.get("sub"))
     if not user.is_active:
@@ -113,7 +113,7 @@ def _event(func):
             logger.exception("WebSocket event failed")
             db.session.rollback()
             realtime_service.discard_pending()
-            return _ack_error("Something went wrong on the server.", "server_error")
+            return _ack_error("Something went wrong. Please try again.", "server_error")
 
     return wrapper
 
@@ -212,3 +212,36 @@ def on_message_send(user, data):
 def on_message_read(user, data):
     conversation_id = to_positive_int(data.get("conversation_id"), "conversation_id")
     return message_service.mark_conversation_read(user["id"], conversation_id)
+
+
+# --- Streams whose host is gone ------------------------------------------------
+HOST_CHECK_INTERVAL_SECONDS = 30
+
+
+def _host_is_present(host_id, stream_id):
+    """The host counts as present while a phone of theirs is inside the stream's live room."""
+    return realtime_service.user_has_stream_connection(host_id, stream_id)
+
+
+def _watch_hosts(app):
+    """Every 30 seconds: end any stream whose host has not been in it for 5 minutes."""
+    while True:
+        socketio.sleep(HOST_CHECK_INTERVAL_SECONDS)
+        try:
+            with app.app_context():
+                live_stream_service.end_streams_without_host(_host_is_present, time.monotonic())
+                realtime_service.flush_pending()
+        except Exception:
+            logger.exception("Host check failed")
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+
+
+def start_host_watchdog(app):
+    """Starts the background check once (one worker process only, see README)."""
+    if getattr(start_host_watchdog, "_started", False):
+        return
+    start_host_watchdog._started = True
+    socketio.start_background_task(_watch_hosts, app)

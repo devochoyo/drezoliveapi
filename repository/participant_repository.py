@@ -66,6 +66,19 @@ def count_audience(stream_id):
     return count_active_by_roles(stream_id, ["viewer", "guest"])
 
 
+def list_audience(stream_id):
+    """Viewers and guests currently in the stream (the host is not included), newest first."""
+    return (
+        LiveParticipant.query.filter(
+            LiveParticipant.stream_id == stream_id,
+            LiveParticipant.status == "active",
+            LiveParticipant.role.in_(["viewer", "guest"]),
+        )
+        .order_by(LiveParticipant.joined_at.desc())
+        .all()
+    )
+
+
 def audience_count_map(stream_ids):
     if not stream_ids:
         return {}

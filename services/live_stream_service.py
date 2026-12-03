@@ -165,18 +165,71 @@ def start_stream(stream_id, host_id):
     return {"stream": _stream_dict(stream, participant_repository.count_audience(stream.id))}
 
 
+def _finish_stream(stream):
+    """Ends a stream (used when the host ends it, and by the automatic clean-up)."""
+    if stream.status == "ended":
+        return
+    live_stream_repository.mark_ended(stream)
+    participant_repository.deactivate_all(stream.id)
+    participant_repository.cancel_pending_requests(stream.id)
+    db.session.commit()
+    realtime_service.queue_event("stream:ended", {"stream_id": stream.id}, realtime_service.stream_room(stream.id))
+    realtime_service.queue_close_room(stream.id)
+    _deactivate_room_quietly(stream.room_id)
+
+
 def end_stream(stream_id, host_id):
     stream = _get_stream_or_404(stream_id, lock=True)
     _require_host(stream, host_id)
-    if stream.status != "ended":
-        live_stream_repository.mark_ended(stream)
-        participant_repository.deactivate_all(stream.id)
-        participant_repository.cancel_pending_requests(stream.id)
-        db.session.commit()
-        realtime_service.queue_event("stream:ended", {"stream_id": stream.id}, realtime_service.stream_room(stream.id))
-        realtime_service.queue_close_room(stream.id)
-        _deactivate_room_quietly(stream.room_id)
+    _finish_stream(stream)
     return {"stream": _stream_dict(stream, 0)}
+
+
+def get_my_active_stream(host_id):
+    """The host's own stream that is still open (so the app can offer to rejoin it)."""
+    stream = live_stream_repository.get_active_stream_for_host(host_id)
+    if not stream:
+        return {"stream": None}
+    return {"stream": _stream_dict(stream, participant_repository.count_audience(stream.id))}
+
+
+def list_viewers(stream_id, host_id):
+    """Host only: the people watching right now."""
+    stream = _get_stream_or_404(stream_id)
+    _require_host(stream, host_id)
+    rows = participant_repository.list_audience(stream.id)
+    return {"viewers": [dict(profile_service.user_brief(p.user), role=p.role) for p in rows]}
+
+
+# --- Automatic end when the host is gone --------------------------------------
+HOST_ABSENT_LIMIT_SECONDS = 5 * 60  # a stream without its host this long is ended
+_host_absent_since = {}  # stream id -> time (monotonic) when the host was first seen missing
+
+
+def end_streams_without_host(host_is_present, now):
+    """Called every ~30 seconds. host_is_present(host_id, stream_id) says whether the host
+    is connected to the live room. A stream whose host has been missing for
+    HOST_ABSENT_LIMIT_SECONDS is ended. Returns the number of streams ended."""
+    ended = 0
+    open_streams = live_stream_repository.list_open_streams()
+    open_ids = {stream.id for stream in open_streams}
+    for stream_id in list(_host_absent_since):
+        if stream_id not in open_ids:
+            _host_absent_since.pop(stream_id, None)
+
+    for stream in open_streams:
+        if host_is_present(stream.host_id, stream.id):
+            _host_absent_since.pop(stream.id, None)
+            continue
+        since = _host_absent_since.setdefault(stream.id, now)
+        if now - since < HOST_ABSENT_LIMIT_SECONDS:
+            continue
+        locked = _get_stream_or_404(stream.id, lock=True)
+        _finish_stream(locked)
+        _host_absent_since.pop(stream.id, None)
+        logger.info("Stream %s ended automatically: the host was away for 5 minutes.", stream.id)
+        ended += 1
+    return ended
 
 
 # --- Everyone: browse streams -----------------------------------------------

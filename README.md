@@ -685,3 +685,12 @@ comment's author or the post's author.
 
 Notifications: the post's author gets a `post_like` or `post_comment` notification (and the real-time
 `notification:new` event) when someone else likes or comments.
+
+---
+
+## Live-stream additions
+
+- `GET /api/v1/live/streams/mine/active` returns the host's own open stream (`{"stream": null}` when none), so the app can offer to rejoin it.
+- `GET /api/v1/live/streams/<id>/viewers` (host only) lists the people watching right now.
+- **Automatic end:** every 30 seconds the server checks all open streams. A stream whose host has not been inside its live room for 5 minutes is ended automatically (viewers receive `stream:ended`). Set `DISABLE_HOST_WATCHDOG=true` to turn this off.
+- Error responses for server-side problems (5xx) and unknown routes no longer contain internal details; those are only written to the server log.

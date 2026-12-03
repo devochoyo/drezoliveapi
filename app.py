@@ -95,6 +95,10 @@ def create_app():
     for blueprint in ALL_BLUEPRINTS:
         app.register_blueprint(blueprint)
 
+    # Ends live streams whose host has been away for 5 minutes
+    if os.environ.get("DISABLE_HOST_WATCHDOG", "").strip().lower() not in ("1", "true", "yes"):
+        sockets.start_host_watchdog(app)
+
     # --- CORS (lets a web browser, e.g. Flutter web in Chrome, call the API) --
     # The mobile app does not need this. The API uses Bearer tokens, not
     # cookies, so allowing all origins is low risk. To lock it down later, set
@@ -126,17 +130,35 @@ def create_app():
         return response
 
     # --- JSON error handling -------------------------------------------------
+    generic_messages = {
+        400: "Invalid request.",
+        404: "Not found.",
+        405: "This action is not available.",
+        413: "The file is too large.",
+        415: "Unsupported request.",
+        429: "Too many requests. Please slow down.",
+    }
+
     @app.errorhandler(ApiError)
     def handle_api_error(error):
+        # Server-side problems (e.g. the video service) are logged, never shown to the app
+        if error.status_code >= 500:
+            app.logger.error("API error %s (%s): %s", error.status_code, error.error_code, error.message)
+            return error_response(
+                "Something went wrong. Please try again in a moment.", error.status_code, error.error_code
+            )
         return error_response(error.message, error.status_code, error.error_code)
 
     @app.errorhandler(Exception)
     def handle_unexpected_error(error):
         if isinstance(error, HTTPException):
-            return error_response(error.description, error.code)
+            code = error.code or 500
+            if code >= 500:
+                app.logger.error("HTTP error %s: %s", code, error.description)
+            return error_response(generic_messages.get(code, "Something went wrong. Please try again."), code)
         db.session.rollback()
         app.logger.exception("Unexpected error")
-        return error_response("Something went wrong on the server.", 500)
+        return error_response("Something went wrong. Please try again in a moment.", 500)
 
     @jwt.unauthorized_loader
     def handle_missing_token(reason):

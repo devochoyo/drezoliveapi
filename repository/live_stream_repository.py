@@ -55,3 +55,8 @@ def increment_likes(stream):
     db.session.flush()
     db.session.refresh(stream)
     return stream.like_count
+
+
+def list_open_streams():
+    """Every stream that has not ended (created or live)."""
+    return LiveStream.query.filter(LiveStream.status.in_(ACTIVE_STATUSES)).all()

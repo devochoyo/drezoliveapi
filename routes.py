@@ -206,6 +206,18 @@ def live_list_streams():
     return success_response("Live streams loaded.", live_stream_service.list_active_streams(get_current_user_id(), page, per_page))
 
 
+@live_bp.route("/streams/mine/active", methods=["GET"])
+@jwt_required()
+def live_my_active_stream():
+    return success_response("Active stream loaded.", live_stream_service.get_my_active_stream(get_current_user_id()))
+
+
+@live_bp.route("/streams/<int:stream_id>/viewers", methods=["GET"])
+@jwt_required()
+def live_list_viewers(stream_id):
+    return success_response("Viewers loaded.", live_stream_service.list_viewers(stream_id, get_current_user_id()))
+
+
 @live_bp.route("/streams/<int:stream_id>", methods=["GET"])
 @jwt_required()
 def live_get_stream(stream_id):
