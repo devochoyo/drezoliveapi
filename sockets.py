@@ -124,6 +124,7 @@ def on_connect(auth=None):
     user = _authenticate(auth)  # refuses the connection (with a reason) when the login is not valid
     realtime_service.register(request.sid, user)
     join_room(realtime_service.user_room(user["id"]))
+    join_room(realtime_service.FEED_ROOM)  # Home feed updates (new live / new post)
     try:
         # Messages that arrived while this user was offline are now 'delivered'
         message_service.deliver_pending(user["id"])

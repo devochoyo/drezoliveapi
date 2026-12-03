@@ -288,6 +288,34 @@ def live_remove_guest(stream_id, user_id):
     return success_response("Guest removed.", result)
 
 
+@live_bp.route("/streams/<int:stream_id>/participants/<int:user_id>/mute", methods=["POST"])
+@jwt_required()
+def live_mute_participant(stream_id, user_id):
+    result = live_stream_service.mute_participant(stream_id, user_id, get_current_user_id(), True)
+    return success_response("Muted.", result)
+
+
+@live_bp.route("/streams/<int:stream_id>/participants/<int:user_id>/unmute", methods=["POST"])
+@jwt_required()
+def live_unmute_participant(stream_id, user_id):
+    result = live_stream_service.mute_participant(stream_id, user_id, get_current_user_id(), False)
+    return success_response("Unmuted.", result)
+
+
+@live_bp.route("/streams/<int:stream_id>/mute-all", methods=["POST"])
+@jwt_required()
+def live_mute_all(stream_id):
+    result = live_stream_service.mute_everyone(stream_id, get_current_user_id(), True)
+    return success_response("Everyone is muted.", result)
+
+
+@live_bp.route("/streams/<int:stream_id>/unmute-all", methods=["POST"])
+@jwt_required()
+def live_unmute_all(stream_id):
+    result = live_stream_service.mute_everyone(stream_id, get_current_user_id(), False)
+    return success_response("Everyone is unmuted.", result)
+
+
 # ===========================================================================
 # MESSAGING  /api/v1/messages
 # ===========================================================================

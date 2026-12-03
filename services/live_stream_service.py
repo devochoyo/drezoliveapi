@@ -74,12 +74,17 @@ def _session_dict(stream, user_id, role):
         "room_id": stream.room_id,
         "participant_id": str(user_id),  # the id the app must use as VideoSDK participantId
         "token": _client_token(stream, user_id, role == "host"),
+        "muted": role == "guest" and realtime_service.is_muted(stream.id, user_id),  # a guest muted by the host
     }
 
 
 def _participants_payload(stream_id):
     return [
-        dict(profile_service.user_brief(p.user), role=p.role)
+        dict(
+            profile_service.user_brief(p.user),
+            role=p.role,
+            muted=p.role == "guest" and realtime_service.is_muted(stream_id, p.user_id),
+        )
         for p in participant_repository.list_stage_participants(stream_id)
     ]
 
@@ -161,6 +166,7 @@ def start_stream(stream_id, host_id):
         raise ApiError("This live stream has already ended.", 409, "stream_ended")
     if stream.status == "created":
         live_stream_repository.mark_live(stream)
+        realtime_service.queue_feed_changed("live_started", stream_id=stream.id, host_id=stream.host_id)
         db.session.commit()
     return {"stream": _stream_dict(stream, participant_repository.count_audience(stream.id))}
 
@@ -173,8 +179,12 @@ def _finish_stream(stream):
     participant_repository.deactivate_all(stream.id)
     participant_repository.cancel_pending_requests(stream.id)
     db.session.commit()
+    # Everyone in the live room, and the host's own phone, is told at once so the screen closes immediately.
     realtime_service.queue_event("stream:ended", {"stream_id": stream.id}, realtime_service.stream_room(stream.id))
+    realtime_service.queue_event("stream:ended", {"stream_id": stream.id}, realtime_service.user_room(stream.host_id))
+    realtime_service.queue_feed_changed("live_ended", stream_id=stream.id, host_id=stream.host_id)
     realtime_service.queue_close_room(stream.id)
+    realtime_service.forget_stream(stream.id)
     _deactivate_room_quietly(stream.room_id)
 
 
@@ -291,6 +301,7 @@ def leave_stream(stream_id, user_id):
         participant_repository.cancel_pending_requests(stream.id, user_id)
         _queue_viewer_count(stream.id)
         if was_guest:
+            realtime_service.forget_user(stream.id, user_id)  # a muted guest who leaves is no longer muted
             _queue_participants(stream.id)
         realtime_service.queue_leave_room(user_id, stream.id)
         db.session.commit()
@@ -427,7 +438,9 @@ def remove_guest(stream_id, guest_id, host_id):
         guest_id, "removed_from_stream", "Removed from stage", "The host removed you from the live stream."
     )
     realtime_service.queue_event("stream:removed", {"stream_id": stream.id}, realtime_service.user_room(guest_id))
+    realtime_service.forget_user(stream.id, guest_id)
     _queue_participants(stream.id)
+    _queue_mute_state(stream.id)
     db.session.commit()
 
     kicked = True
@@ -436,6 +449,67 @@ def remove_guest(stream_id, guest_id, host_id):
     except VideoSdkError:
         kicked = False  # the guest is removed in our records; the app should also stop their video
     return {"removed_user_id": guest_id, "kicked": kicked}
+
+
+# --- Host: mute the people on the stage -----------------------------------------
+# Muting is only for the guests the host approved to be on the live with him.
+# It switches off a guest's microphone. Viewers are never muted and can always comment.
+def _get_active_guest_or_error(stream, user_id):
+    participant = participant_repository.get_participant(stream.id, user_id)
+    if not participant or participant.status != "active" or participant.role != "guest":
+        raise ApiError("Only a guest who is on the live stream with you can be muted.", 400, "not_a_guest")
+    return participant
+
+
+def _queue_mute_state(stream_id):
+    """The host's screen learns who is muted (it also reaches the host's other phones)."""
+    realtime_service.queue_event(
+        "stream:mute_state",
+        dict(realtime_service.mute_snapshot(stream_id), stream_id=stream_id),
+        realtime_service.user_room(live_stream_repository.get_stream(stream_id).host_id),
+    )
+
+
+def mute_participant(stream_id, target_id, host_id, muted):
+    """Host only: mute (or unmute) the microphone of one guest on the stage."""
+    stream = _get_stream_or_404(stream_id)
+    _require_host(stream, host_id)
+    _require_live(stream)
+    if target_id == host_id:
+        raise ApiError("You cannot mute yourself.", 400)
+    _get_active_guest_or_error(stream, target_id)
+
+    if muted:
+        realtime_service.mute_user(stream.id, target_id)
+    else:
+        realtime_service.unmute_user(stream.id, target_id)
+    realtime_service.queue_event(
+        "stream:mute", {"stream_id": stream.id, "muted": bool(muted)}, realtime_service.user_room(target_id)
+    )
+    _queue_mute_state(stream.id)
+    _queue_participants(stream.id)
+    return {"user_id": target_id, "muted": bool(muted), **realtime_service.mute_snapshot(stream.id)}
+
+
+def mute_everyone(stream_id, host_id, muted):
+    """Host only: mute (or unmute) every guest on the stage. The host and the viewers are not touched.
+    While "mute all" is on, a guest who is approved later also starts muted."""
+    stream = _get_stream_or_404(stream_id)
+    _require_host(stream, host_id)
+    _require_live(stream)
+
+    if muted:
+        realtime_service.mute_all(stream.id)
+    else:
+        realtime_service.unmute_all(stream.id)
+    for person in participant_repository.list_stage_participants(stream.id):
+        if person.role == "guest":
+            realtime_service.queue_event(
+                "stream:mute", {"stream_id": stream.id, "muted": bool(muted)}, realtime_service.user_room(person.user_id)
+            )
+    _queue_mute_state(stream.id)
+    _queue_participants(stream.id)
+    return {"muted": bool(muted), **realtime_service.mute_snapshot(stream.id)}
 
 
 # --- WebSocket support --------------------------------------------------------
@@ -448,12 +522,16 @@ def verify_stream_member(stream_id, user_id):
     participant = participant_repository.get_participant(stream.id, user_id)
     if not participant or participant.status != "active":
         raise ApiError("Join the live stream first.", 403, "not_in_stream")
-    return {
+    result = {
         "stream_id": stream.id,
         "role": participant.role,
         "viewer_count": participant_repository.count_audience(stream.id),
         "like_count": stream.like_count,
+        "muted": participant.role == "guest" and realtime_service.is_muted(stream.id, user_id),
     }
+    if participant.role == "host":
+        result.update(realtime_service.mute_snapshot(stream.id))  # the host screen shows who is muted
+    return result
 
 
 def handle_disconnect(user_id, stream_id):
@@ -472,5 +550,6 @@ def handle_disconnect(user_id, stream_id):
     participant_repository.cancel_pending_requests(stream_id, user_id)
     _queue_viewer_count(stream_id)
     if was_guest:
+        realtime_service.forget_user(stream_id, user_id)
         _queue_participants(stream_id)
     db.session.commit()

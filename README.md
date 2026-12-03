@@ -516,6 +516,20 @@ migrations/             managed by Flask-Migrate
 Home feed posts live in `model/model.py` (Post, PostImage, PostLike, PostComment), `repository/post_repository.py`,
 `services/post_service.py` and the `/api/v1/posts` routes (section 18).
 
+### Host moderation (mute)
+
+Host only, and only for the guests the host approved to be on the live with him. A muted guest's microphone is switched off and nobody is removed from the stream. Viewers cannot be muted and can always comment. Muting a person who is not a guest answers `400` (`error_code: "not_a_guest"`).
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/api/v1/live/streams/<id>/participants/<user_id>/mute` | Mute one guest on the stage |
+| POST | `/api/v1/live/streams/<id>/participants/<user_id>/unmute` | Unmute them |
+| POST | `/api/v1/live/streams/<id>/mute-all` | Mute every guest on the stage (guests approved later start muted until unmute-all) |
+| POST | `/api/v1/live/streams/<id>/unmute-all` | Unmute every guest |
+
+Each answer carries `{ "muted", "all_muted", "muted_user_ids" }`. `GET .../viewers` is a plain list of viewers (no mute fields); the `muted` flag is on the stage participants.
+The `stream:join` acknowledgement and the join/create responses carry `"muted"` for the caller.
+
 ## 15. How money safety works
 
 - Wallet rows are locked (`SELECT ... FOR UPDATE`) before any balance change, and everything commits or rolls back together.
@@ -573,6 +587,9 @@ Acknowledgement shape is the same as REST: `{ "success": true, "message": "OK", 
 | `stream:ended` | live room | `{ "stream_id" }`: close the screen; the server then empties the room |
 | `join_request:new` | the host | `{ "stream_id", "request": { "id", "status", "user": {user card} } }`: add a tile with an Approve button |
 | `join_request:update` | the requester | `{ "stream_id", "request_id", "status": "approved" or "rejected" }`: if approved, call REST `/join` again to get the guest role |
+| `stream:mute` | a guest who was muted/unmuted, one event per guest, also for mute-all/unmute-all (their private room) | `{ "stream_id", "muted" }`: a guest must switch the microphone off (and may not switch it on) while `muted` is true; comments are never blocked by a mute |
+| `stream:mute_state` | the host's private room | `{ "stream_id", "all_muted", "muted_user_ids": [...] }`: lets the host screen show who is muted |
+| `feed:changed` | every connected app | `{ "reason": "live_started" \| "live_ended" \| "post_created" \| "post_deleted", ... }`: the Home screen reloads its feed by itself |
 | `stream:removed` | a removed guest | `{ "stream_id" }`: stop publishing video; you may stay as a viewer |
 | `message:new` | chat receiver | a message object (same as REST, `is_mine: false`) |
 | `message:status` | chat sender | `{ "conversation_id", "status": "delivered" or "read" }`: update the ticks |

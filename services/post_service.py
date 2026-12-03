@@ -14,7 +14,7 @@ from flask import current_app
 from extensions import db
 from model.model import iso, utcnow
 from repository import follow_repository, live_stream_repository, participant_repository, post_repository
-from services import live_stream_service, notification_service, profile_service
+from services import live_stream_service, notification_service, profile_service, realtime_service
 from services.api_service import ApiError, format_count
 
 MAX_CAPTION_LENGTH = 2000
@@ -126,6 +126,8 @@ def create_post(user_id, caption, files):
         for position, filename in enumerate(saved):
             post_repository.add_image(post, filename, position)
         db.session.commit()
+        # Open Home screens reload by themselves (sent after the request succeeded)
+        realtime_service.queue_feed_changed("post_created", post_id=post.id, user_id=user_id)
     except Exception:
         db.session.rollback()
         _remove_files(saved)  # do not leave pictures behind for a post that was not saved
@@ -150,6 +152,7 @@ def delete_post(post_id, user_id):
     filenames = [image.filename for image in post.images]
     post_repository.delete_post(post)
     db.session.commit()
+    realtime_service.queue_feed_changed("post_deleted", post_id=post_id, user_id=user_id)
     _remove_files(filenames)
     return {"deleted": True}
 
