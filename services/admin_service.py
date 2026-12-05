@@ -22,6 +22,7 @@ from model.model import iso, utcnow
 from repository import (
     admin_repository,
     coin_repository,
+    gift_item_repository,
     live_stream_repository,
     participant_repository,
     payout_repository,
@@ -611,6 +612,51 @@ def update_settings(data):
         wallet_repository.set_setting(name, value)
     db.session.commit()
     return get_settings()
+
+
+# ===========================================================================
+# Gift items (flower, crown, rocket, ring): the admin sets each one's price
+# ===========================================================================
+def _gift_item_dict(item, coins_per_flower):
+    return {
+        "id": item.id,
+        "code": item.code,
+        "name": item.name,
+        "flower_cost": item.flower_cost,
+        "coins_cost": item.flower_cost * coins_per_flower,  # what one item is worth in coins
+        "is_active": item.is_active,
+        "sort_order": item.sort_order,
+    }
+
+
+def list_gift_items():
+    gift_item_repository.ensure_defaults()
+    coins_per_flower = wallet_service.get_setting_int("coins_per_flower")
+    return {
+        "coins_per_flower": coins_per_flower,
+        "items": [_gift_item_dict(i, coins_per_flower) for i in gift_item_repository.list_items(only_active=False)],
+    }
+
+
+def update_gift_item(item_id, data):
+    item = gift_item_repository.get_item(item_id)
+    if not item:
+        raise ApiError("Gift item not found.", 404)
+    if "flower_cost" in data:
+        item.flower_cost = _parse_int(data["flower_cost"], "Price (flowers)", 1, 100_000)
+    if "name" in data:
+        name = str(data["name"] or "").strip()
+        if not 2 <= len(name) <= 40:
+            raise ApiError("Name must be between 2 and 40 characters.", 400)
+        item.name = name
+    if "is_active" in data:
+        if not isinstance(data["is_active"], bool):
+            raise ApiError("is_active must be true or false.", 400)
+        item.is_active = data["is_active"]
+    if "sort_order" in data:
+        item.sort_order = _parse_int(data["sort_order"], "Sort order", 0, 10000)
+    db.session.commit()
+    return list_gift_items()
 
 
 def _package_dict(package):

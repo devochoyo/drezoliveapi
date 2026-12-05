@@ -421,8 +421,38 @@ class Purchase(db.Model):
         }
 
 
+# The gifts people can send during a live stream. "flower" is the original one; the others are
+# drawings in the app (the code matches the picture). Admins change the price, name and order.
+DEFAULT_GIFT_ITEMS = [
+    # (code, name, flower_cost, sort_order)
+    ("flower", "Flower", 1, 0),
+    ("golden_crown", "Golden Crown", 1, 1),
+    ("love_rocket", "Love Rocket", 1, 2),
+    ("diamond_ring", "Diamond Ring", 1, 3),
+]
+
+
+class GiftItem(db.Model):
+    """One kind of gift. Sending 1 item costs flower_cost flowers from the sender's flower balance
+    (flowers are bought with coins), and the receiver earns diamonds from the flowers spent."""
+
+    __tablename__ = "gift_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(30), unique=True, nullable=False)
+    name = db.Column(db.String(40), nullable=False)
+    flower_cost = db.Column(db.Integer, nullable=False, default=1)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+
+    __table_args__ = (db.CheckConstraint("flower_cost >= 1", name="ck_gift_item_cost_positive"),)
+
+    def to_dict(self):
+        return {"id": self.id, "code": self.code, "name": self.name, "flower_cost": self.flower_cost}
+
+
 class Gift(db.Model):
-    """Flowers sent from one user to another during a live stream."""
+    """Gifts (flowers and the other items) sent from one user to another during a live stream."""
 
     __tablename__ = "gifts"
 
@@ -430,7 +460,9 @@ class Gift(db.Model):
     stream_id = db.Column(db.Integer, db.ForeignKey("live_streams.id", ondelete="CASCADE"), nullable=False, index=True)
     sender_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     recipient_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    quantity = db.Column(db.Integer, nullable=False)
+    quantity = db.Column(db.Integer, nullable=False)  # how many items
+    item_code = db.Column(db.String(30), nullable=False, default="flower", server_default="flower")
+    unit_cost = db.Column(db.Integer, nullable=False, default=1, server_default="1")  # flowers per item when sent
     diamonds_earned = db.Column(db.Integer, nullable=False, default=0)
     request_id = db.Column(db.String(64))  # client-made id that prevents double processing
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
@@ -451,6 +483,8 @@ class Gift(db.Model):
             "sender_id": self.sender_id,
             "recipient_id": self.recipient_id,
             "quantity": self.quantity,
+            "item": self.item_code,
+            "flowers_spent": self.quantity * self.unit_cost,
             "diamonds_earned": self.diamonds_earned,
             "created_at": iso(self.created_at),
         }

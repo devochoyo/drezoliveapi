@@ -196,6 +196,18 @@ def admin_api_update_settings():
     return success_response("Settings saved.", admin_service.update_settings(get_json_body()))
 
 
+@admin_bp.route("/admin/api/gift-items", methods=["GET"])
+@admin_required
+def admin_api_gift_items():
+    return success_response("Gift items loaded.", admin_service.list_gift_items())
+
+
+@admin_bp.route("/admin/api/gift-items/<int:item_id>", methods=["PUT"])
+@admin_required
+def admin_api_update_gift_item(item_id):
+    return success_response("Gift item updated.", admin_service.update_gift_item(item_id, get_json_body()))
+
+
 @admin_bp.route("/admin/api/coin-packages", methods=["GET"])
 @admin_required
 def admin_api_coin_packages():

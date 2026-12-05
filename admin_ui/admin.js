@@ -942,6 +942,59 @@
   }
 
   // ===========================================================================
+  // Gift items: the admin sets the price of each gift (in flowers)
+  // ===========================================================================
+  function viewGiftItems() {
+    var root = h("div");
+    var body = h("div");
+    root.append(pageHead("Gift items", "The gifts people send during a live. Each one has its own price."), body);
+
+    run(body, async function () {
+      var d = await api("GET", "/gift-items");
+
+      var rows = d.items.map(function (item) {
+        var name = h("input", { class: "input", type: "text", maxlength: "40", value: item.name, "aria-label": "Name of " + item.code });
+        var cost = h("input", { class: "input narrow", type: "text", inputmode: "numeric", value: String(item.flower_cost), "aria-label": "Price in flowers of " + item.name });
+        var coins = h("span", { class: "muted", text: "= " + (item.flower_cost * d.coins_per_flower) + " coins" });
+        cost.addEventListener("input", function () {
+          var n = parseInt(cost.value, 10);
+          coins.textContent = isNaN(n) ? "" : "= " + (n * d.coins_per_flower) + " coins";
+        });
+        var order = h("input", { class: "input narrow", type: "text", inputmode: "numeric", value: String(item.sort_order), "aria-label": "Order of " + item.name });
+        var active = h("input", { type: "checkbox", checked: item.is_active, "aria-label": item.name + " is active" });
+        var save = h("button", {
+          class: "btn btn-small btn-primary", type: "button", text: "Save",
+          onclick: async function () {
+            save.disabled = true;
+            try {
+              await api("PUT", "/gift-items/" + item.id, { name: name.value.trim(), flower_cost: cost.value.trim(), sort_order: order.value.trim(), is_active: active.checked });
+              toast(item.name + " saved.");
+              navigate();
+            } catch (error) {
+              toast(error.message, true);
+              save.disabled = false;
+            }
+          }
+        });
+        return { item: item, name: name, cost: cost, coins: coins, order: order, active: active, save: save };
+      });
+
+      return h("div", null,
+        h("p", { class: "panel-note", text: "Sending one item costs the price below in flowers. Users buy flowers with coins (" + d.coins_per_flower + " coins = 1 flower, changed under Prices and settings), so raising a price also raises what the item costs in coins. Items that are not active disappear from the app's gift list. The picture of each item is built into the app." }),
+        table([
+          { label: "Item", render: function (r) { return h("span", { class: "mono", text: r.item.code }); } },
+          { label: "Name", render: function (r) { return r.name; } },
+          { label: "Price (flowers)", render: function (r) { return r.cost; } },
+          { label: "Worth", render: function (r) { return r.coins; } },
+          { label: "Display order", render: function (r) { return r.order; } },
+          { label: "Active", render: function (r) { return r.active; } },
+          { label: "", render: function (r) { return r.save; } }
+        ], rows));
+    });
+    return root;
+  }
+
+  // ===========================================================================
   // Credit user (manually add coins to a user's wallet)
   // ===========================================================================
   // Asks for the number of coins. Shows an error inside the dialog if the server refuses.
@@ -1067,7 +1120,8 @@
     { key: "streams", label: "Live streams", icon: "streams" },
     { group: "Configuration" },
     { key: "settings", label: "Prices and settings", icon: "settings" },
-    { key: "packages", label: "Coin packages", icon: "packages" }
+    { key: "packages", label: "Coin packages", icon: "packages" },
+    { key: "gifts", label: "Gift items", icon: "packages" }
   ];
 
   var ROUTES = {
@@ -1078,7 +1132,8 @@
     withdrawals: function (arg) { return arg ? viewWithdrawalDetail(arg) : viewWithdrawals(); },
     streams: function () { return viewStreams(); },
     settings: function () { return viewSettings(); },
-    packages: function () { return viewPackages(); }
+    packages: function () { return viewPackages(); },
+    gifts: function () { return viewGiftItems(); }
   };
 
   function buildNav() {

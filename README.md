@@ -283,6 +283,17 @@ For a viewer or guest it puts them back on the stream if their connection had on
 Errors on invite: `404 not_in_stream`, `409 already_guest`, `409 invite_pending`, `409 request_pending` (they already asked to join: approve that instead), `409 stream_full`, `403 blocked`.
 `GET /live/streams/<id>/viewers` (host) now returns `role` and `invited` (true while an invitation is waiting) for every person, so the list can show an **Invite** or **Invited** button.
 
+### Gifts: flower and the other items
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/gifts/items` | The gifts the app shows in its gift sheet: `{ "items": [ { "id", "code", "name", "flower_cost" } ] }` (active items only, in the admin's order) |
+| POST | `/gifts/flowers` | Sends a gift to someone on stage: `{ "stream_id", "recipient_id", "quantity", "item": "golden_crown", "request_id": "uuid" }` |
+
+`item` is optional (without it the original flower is sent, so older apps keep working). The standard items are `flower`, `golden_crown`, `love_rocket` and `diamond_ring`; the picture of each is built into the app.
+One item costs `flower_cost` flowers (default 1, so every item starts at the price of a flower). Sending 3 crowns at a price of 10 costs 30 flowers from the sender's flower balance, and the receiver earns diamonds from the flowers spent. Flowers are bought with coins as before. The answer is `{ "gift", "duplicate", "flowers_left" }`; sending the same `request_id` twice charges once. Errors: `402 insufficient_flowers`, `404 item_unavailable`, `400` when one tap would cost more than 1000 flowers.
+`flower:new` now also carries `item` (`{ "code", "name" }`), `flowers_spent` and the sender's `request_id`, so the sender's own app can skip the echo of an animation it already played.
+The admin changes each item's price, name, order and visibility under **Gift items** in the admin dashboard (`GET /admin/api/gift-items`, `PUT /admin/api/gift-items/<id>` with `flower_cost`, `name`, `sort_order`, `is_active`).
+
 ### Diamonds on each video tile
 `stream:participants`, `GET /live/streams/<id>` (`participants`) and `flower:new` carry the diamonds each person earned **during this live**:
 `participants[].diamonds`, and `flower:new.recipient_diamonds` (the recipient's new total). The app shows it on the guest's tile and formats it like TikTok (`999`, `1.0K`, `1.2K`, `12.3K`).

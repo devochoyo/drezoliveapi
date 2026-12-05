@@ -472,6 +472,12 @@ def purchases_buy_flowers():
     return success_response("Flowers purchased.", result)
 
 
+@purchases_bp.route("/gifts/items", methods=["GET"])
+@jwt_required()
+def gifts_list_items():
+    return success_response("Gift items loaded.", gift_service.list_items())
+
+
 @purchases_bp.route("/gifts/flowers", methods=["POST"])
 @jwt_required()
 def gifts_send_flowers():
@@ -483,8 +489,9 @@ def gifts_send_flowers():
         to_positive_int(data["recipient_id"], "recipient_id"),
         to_positive_int(data["quantity"], "quantity"),
         data.get("request_id"),
+        data.get("item"),  # optional gift code, e.g. "golden_crown" (default: the flower)
     )
-    message = "Flowers were already sent." if result["duplicate"] else "Flowers sent."
+    message = "Gift was already sent." if result["duplicate"] else "Gift sent."
     return success_response(message, result)
 
 

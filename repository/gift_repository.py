@@ -5,12 +5,15 @@ from extensions import db
 from model.model import Gift
 
 
-def create_gift(stream_id, sender_id, recipient_id, quantity, diamonds_earned, request_id):
+def create_gift(stream_id, sender_id, recipient_id, quantity, diamonds_earned, request_id,
+                item_code="flower", unit_cost=1):
     gift = Gift(
         stream_id=stream_id,
         sender_id=sender_id,
         recipient_id=recipient_id,
         quantity=quantity,
+        item_code=item_code,
+        unit_cost=unit_cost,
         diamonds_earned=diamonds_earned,
         request_id=request_id,
     )
