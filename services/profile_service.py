@@ -1,8 +1,11 @@
 """Profile logic: my profile, public profiles and the small user cards used in lists."""
 import os
+import re
 import uuid
 
 from flask import current_app, request
+from sqlalchemy.exc import IntegrityError
+from werkzeug.security import check_password_hash
 
 from extensions import db
 from model.model import iso
@@ -62,15 +65,56 @@ def get_my_profile(user_id):
     return data
 
 
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+USERNAME_PATTERN = re.compile(r"^[a-z0-9_]{3,30}$")  # same rule as registration
+
+
 def update_my_profile(user_id, data):
+    """Edit profile: name, bio, picture, country, username and email.
+    Changing the email also needs the current password. (Password: auth_service.change_password.)"""
     user = _get_user_or_404(user_id)
     fields = {}
 
+    # Everything is checked first, then written, so a mistake in one field changes nothing.
+    new_full_name = None
     if "full_name" in data:
-        full_name = str(data["full_name"] or "").strip()
-        if not 2 <= len(full_name) <= 120:
+        new_full_name = str(data["full_name"] or "").strip()
+        if not 2 <= len(new_full_name) <= 120:
             raise ApiError("full_name must be between 2 and 120 characters.", 400)
-        user_repository.update_full_name(user, full_name)
+
+    new_username = None
+    if "username" in data:
+        candidate = str(data["username"] or "").strip().lower()
+        if not USERNAME_PATTERN.match(candidate):
+            raise ApiError("Username must be 3-30 characters: letters, numbers and underscores only.", 400)
+        if candidate != user.username:
+            taken = user_repository.get_user_by_username(candidate)
+            if taken and taken.id != user.id:
+                raise ApiError("This username is already taken.", 409, "username_taken")
+            new_username = candidate
+
+    new_email = None
+    if "email" in data:
+        candidate = str(data["email"] or "").strip().lower()
+        if not EMAIL_PATTERN.match(candidate) or len(candidate) > 255:
+            raise ApiError("Enter a valid email address.", 400)
+        if candidate != user.email:
+            current_password = data.get("current_password")
+            if not isinstance(current_password, str) or not current_password:
+                raise ApiError("Enter your current password to change your email.", 400, "password_required")
+            if not check_password_hash(user.password_hash, current_password):
+                raise ApiError("Your current password is not correct.", 403, "wrong_password")
+            taken = user_repository.get_user_by_email(candidate)
+            if taken and taken.id != user.id:
+                raise ApiError("This email is already registered.", 409, "email_taken")
+            new_email = candidate
+
+    if new_full_name is not None:
+        user_repository.update_full_name(user, new_full_name)
+    if new_username is not None:
+        user_repository.update_username(user, new_username)
+    if new_email is not None:
+        user_repository.update_email(user, new_email)
 
     if "bio" in data:
         bio = str(data["bio"] or "").strip()
@@ -93,7 +137,11 @@ def update_my_profile(user_id, data):
         fields["country"] = country
 
     profile_repository.update_profile(user.profile, fields)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()  # someone took the username/email at the same moment
+        raise ApiError("This username or email is already in use.", 409, "user_exists")
     return get_my_profile(user_id)
 
 

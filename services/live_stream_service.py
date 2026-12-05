@@ -5,17 +5,22 @@ Rules: the host starts/ends the stream and manages guests. Viewers join, like,
 and may ask to join as guests. Stage = host + guests, limited by max_participants.
 """
 import logging
+import os
 
 from sqlalchemy.exc import IntegrityError
 
 from extensions import db
-from model.model import iso
-from repository import follow_repository, live_stream_repository, participant_repository
+from model.model import iso, utcnow
+from repository import follow_repository, gift_repository, live_stream_repository, participant_repository
 from services import notification_service, profile_service, realtime_service, videosdk_service, wallet_service
 from services.api_service import ApiError, format_count
 from services.videosdk_service import VideoSdkError
 
 logger = logging.getLogger(__name__)
+
+HOST_SEEN_WRITE_INTERVAL_SECONDS = 5  # the host's "last seen" time is written to the database at most this often
+GUEST_RESTORE_SECONDS = 120  # a guest whose connection dropped keeps the stage spot for this long
+INVITE_LIFETIME_SECONDS = 60  # an invitation that is not answered in this time expires
 
 
 # --- Small helpers ----------------------------------------------------------
@@ -79,11 +84,13 @@ def _session_dict(stream, user_id, role):
 
 
 def _participants_payload(stream_id):
+    diamonds = gift_repository.diamonds_by_recipient(stream_id)  # shown on each person's video tile
     return [
         dict(
             profile_service.user_brief(p.user),
             role=p.role,
             muted=p.role == "guest" and realtime_service.is_muted(stream_id, p.user_id),
+            diamonds=diamonds.get(p.user_id, 0),
         )
         for p in participant_repository.list_stage_participants(stream_id)
     ]
@@ -134,6 +141,52 @@ def _get_or_create_participant(stream_id, user_id):
         return participant_repository.get_participant(stream_id, user_id)
 
 
+def _touch_host(stream):
+    """The host's app was heard from: remember it (written to the database at most every few seconds)."""
+    last = stream.host_last_seen
+    if last is None or (utcnow() - last).total_seconds() >= HOST_SEEN_WRITE_INTERVAL_SECONDS:
+        live_stream_repository.touch_host(stream)
+
+
+def _restore_member(stream, participant):
+    """Puts a person whose connection dropped back on the stream and returns their role.
+    A guest keeps the stage spot when they come back soon enough and there is still room."""
+    role = "viewer"
+    if (
+        participant.role == "guest"
+        and participant.left_at is not None
+        and (utcnow() - participant.left_at).total_seconds() <= GUEST_RESTORE_SECONDS
+        and participant_repository.count_active_by_roles(stream.id, ["host", "guest"]) < stream.max_participants
+    ):
+        role = "guest"
+    participant_repository.restore_participant(participant, role)
+    return role
+
+
+def restore_dropped_member(stream, user_id):
+    """A viewer or guest whose socket dropped for a moment, but whose app is still on the live screen,
+    is put back as soon as the app talks to the server again (the caller commits).
+    Returns the participant row (or None)."""
+    participant = participant_repository.get_participant(stream.id, user_id)
+    if not participant or participant.status != "dropped" or stream.status != "live" or user_id == stream.host_id:
+        return participant
+    if follow_repository.is_blocked_either_way(stream.host_id, user_id):
+        return participant
+    role = _restore_member(stream, participant)
+    _queue_viewer_count(stream.id)
+    if role == "guest":
+        _queue_participants(stream.id)
+    return participant
+
+
+def require_active_member(stream, user_id, message="Join the live stream first."):
+    """The person's active participant row. Someone who was only dropped by a connection problem is restored first."""
+    participant = restore_dropped_member(stream, user_id)
+    if not participant or participant.status != "active":
+        raise ApiError(message, 403, "not_in_stream")
+    return participant
+
+
 # --- Host: create / start / end --------------------------------------------
 def create_stream(host_id, title):
     title = str(title or "").strip()[:150] or "Live stream"
@@ -151,6 +204,7 @@ def create_stream(host_id, title):
             host_id, title, room_id, wallet_service.get_setting_int("max_participants")
         )
         participant_repository.create_participant(stream.id, host_id, "host")
+        live_stream_repository.touch_host(stream)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
@@ -164,10 +218,11 @@ def start_stream(stream_id, host_id):
     _require_host(stream, host_id)
     if stream.status == "ended":
         raise ApiError("This live stream has already ended.", 409, "stream_ended")
+    _touch_host(stream)
     if stream.status == "created":
         live_stream_repository.mark_live(stream)
         realtime_service.queue_feed_changed("live_started", stream_id=stream.id, host_id=stream.host_id)
-        db.session.commit()
+    db.session.commit()
     return {"stream": _stream_dict(stream, participant_repository.count_audience(stream.id))}
 
 
@@ -178,6 +233,7 @@ def _finish_stream(stream):
     live_stream_repository.mark_ended(stream)
     participant_repository.deactivate_all(stream.id)
     participant_repository.cancel_pending_requests(stream.id)
+    participant_repository.cancel_pending_invites(stream.id)
     db.session.commit()
     # Everyone in the live room, and the host's own phone, is told at once so the screen closes immediately.
     realtime_service.queue_event("stream:ended", {"stream_id": stream.id}, realtime_service.stream_room(stream.id))
@@ -200,6 +256,9 @@ def get_my_active_stream(host_id):
     stream = live_stream_repository.get_active_stream_for_host(host_id)
     if not stream:
         return {"stream": None}
+    # The host app asks this every few seconds while it is on its live screen, so it doubles as a heartbeat.
+    _touch_host(stream)
+    db.session.commit()
     return {"stream": _stream_dict(stream, participant_repository.count_audience(stream.id))}
 
 
@@ -208,18 +267,44 @@ def list_viewers(stream_id, host_id):
     stream = _get_stream_or_404(stream_id)
     _require_host(stream, host_id)
     rows = participant_repository.list_audience(stream.id)
-    return {"viewers": [dict(profile_service.user_brief(p.user), role=p.role) for p in rows]}
+    invited = participant_repository.pending_invite_user_ids(stream.id)
+    return {
+        "viewers": [
+            dict(profile_service.user_brief(p.user), role=p.role, invited=p.user_id in invited) for p in rows
+        ]
+    }
 
 
 # --- Automatic end when the host is gone --------------------------------------
-HOST_ABSENT_LIMIT_SECONDS = 5 * 60  # a stream without its host this long is ended
+def _absent_limit():
+    try:
+        return max(60, int(os.environ.get("HOST_ABSENT_LIMIT_SECONDS", 5 * 60)))
+    except ValueError:
+        return 5 * 60
+
+
+HOST_ABSENT_LIMIT_SECONDS = _absent_limit()  # a stream without its host this long is ended
 _host_absent_since = {}  # stream id -> time (monotonic) when the host was first seen missing
+
+
+def _host_seen_recently(stream):
+    """True while the host's app talked to the server (heartbeat / polling) within the limit."""
+    last = stream.host_last_seen
+    return last is not None and (utcnow() - last).total_seconds() < HOST_ABSENT_LIMIT_SECONDS
+
+
+def mark_hosts_present_after_boot():
+    """Called once when the server starts: a restart must never make a healthy stream look abandoned."""
+    live_stream_repository.touch_all_open_hosts()
+    db.session.commit()
 
 
 def end_streams_without_host(host_is_present, now):
     """Called every ~30 seconds. host_is_present(host_id, stream_id) says whether the host
-    is connected to the live room. A stream whose host has been missing for
-    HOST_ABSENT_LIMIT_SECONDS is ended. Returns the number of streams ended."""
+    is connected to the live room. A stream is only ended when BOTH signals agree that the host
+    is gone for HOST_ABSENT_LIMIT_SECONDS: the host is not in the live room AND the host's app
+    has not talked to the server (heartbeat, polling, any live request) in that time.
+    Returns the number of streams ended."""
     ended = 0
     open_streams = live_stream_repository.list_open_streams()
     open_ids = {stream.id for stream in open_streams}
@@ -234,10 +319,14 @@ def end_streams_without_host(host_is_present, now):
         since = _host_absent_since.setdefault(stream.id, now)
         if now - since < HOST_ABSENT_LIMIT_SECONDS:
             continue
+        if _host_seen_recently(stream):
+            continue  # not in the room (socket problem), but the app is alive and talking to the server
         locked = _get_stream_or_404(stream.id, lock=True)
+        if locked.status == "ended" or _host_seen_recently(locked):
+            continue
         _finish_stream(locked)
         _host_absent_since.pop(stream.id, None)
-        logger.info("Stream %s ended automatically: the host was away for 5 minutes.", stream.id)
+        logger.info("Stream %s ended automatically: the host was away for %s seconds.", stream.id, HOST_ABSENT_LIMIT_SECONDS)
         ended += 1
     return ended
 
@@ -260,6 +349,14 @@ def get_stream_details(stream_id, user_id):
     stream = _get_stream_or_404(stream_id)
     _check_not_blocked(stream, user_id)
     is_following = follow_repository.get_follow(user_id, stream.host_id) is not None
+    # The apps ask for the details every few seconds while the person is on the screen. That also keeps
+    # the host marked as present and puts back a viewer whose socket dropped for a moment.
+    if user_id == stream.host_id:
+        if stream.status != "ended":
+            _touch_host(stream)
+    else:
+        restore_dropped_member(stream, user_id)
+    db.session.commit()
     data = _stream_dict(stream, participant_repository.count_audience(stream.id), is_following)
     data["participants"] = _participants_payload(stream.id)
     return data
@@ -275,12 +372,17 @@ def join_stream(stream_id, user_id):
         participant = participant_repository.get_participant(stream.id, user_id)
         if participant.status != "active":
             participant_repository.activate_participant(participant, "host")
+        _touch_host(stream)
         role = "host"
     else:
         _check_not_blocked(stream, user_id)
         _require_live(stream)
         participant = _get_or_create_participant(stream.id, user_id)
-        if participant.status != "active":
+        if participant.status == "dropped":
+            # The connection was lost for a moment: a guest gets the stage spot back when it is still free
+            if _restore_member(stream, participant) == "guest":
+                _queue_participants(stream.id)
+        elif participant.status != "active":
             # Someone who left or was removed comes back as a normal viewer
             participant_repository.activate_participant(participant, "viewer")
         role = participant.role
@@ -299,6 +401,7 @@ def leave_stream(stream_id, user_id):
         was_guest = participant.role == "guest"
         participant_repository.deactivate_participant(participant, "left")
         participant_repository.cancel_pending_requests(stream.id, user_id)
+        participant_repository.cancel_pending_invites(stream.id, user_id)
         _queue_viewer_count(stream.id)
         if was_guest:
             realtime_service.forget_user(stream.id, user_id)  # a muted guest who leaves is no longer muted
@@ -312,9 +415,7 @@ def like_stream(stream_id, user_id):
     stream = _get_stream_or_404(stream_id)
     _check_not_blocked(stream, user_id)
     _require_live(stream)
-    participant = participant_repository.get_participant(stream.id, user_id)
-    if not participant or participant.status != "active":
-        raise ApiError("Join the live stream first.", 403, "not_in_stream")
+    require_active_member(stream, user_id)
     like_count = live_stream_repository.increment_likes(stream)
     realtime_service.queue_event(
         "stream:like_count", {"stream_id": stream.id, "like_count": like_count}, realtime_service.stream_room(stream.id)
@@ -330,13 +431,13 @@ def request_to_join(stream_id, user_id):
     if user_id == stream.host_id:
         raise ApiError("You are the host of this live stream.", 400)
 
-    participant = participant_repository.get_participant(stream.id, user_id)
-    if not participant or participant.status != "active":
-        raise ApiError("Join the live stream first.", 403, "not_in_stream")
+    participant = require_active_member(stream, user_id)
     if participant.role == "guest":
         raise ApiError("You are already a guest in this live stream.", 409, "already_guest")
     if participant_repository.get_pending_request(stream.id, user_id):
         raise ApiError("You already have a pending request.", 409, "request_pending")
+    if _live_pending_invite(stream, user_id):
+        raise ApiError("The host already invited you. Accept the invitation to go on stage.", 409, "invite_pending")
     if participant_repository.count_active_by_roles(stream.id, ["host", "guest"]) >= stream.max_participants:
         raise ApiError("The live stream is full.", 409, "stream_full")
 
@@ -391,6 +492,7 @@ def approve_request(stream_id, request_id, host_id):
 
     participant_repository.activate_participant(participant, "guest")
     participant_repository.set_request_status(join_request, "approved")
+    participant_repository.cancel_pending_invites(stream.id, join_request.user_id)
     notification_service.create_notification(
         join_request.user_id, "join_request_approved", "Request approved", "The host approved your request to join."
     )
@@ -449,6 +551,150 @@ def remove_guest(stream_id, guest_id, host_id):
     except VideoSdkError:
         kicked = False  # the guest is removed in our records; the app should also stop their video
     return {"removed_user_id": guest_id, "kicked": kicked}
+
+
+# --- Host: invite a viewer to the stage ------------------------------------------
+# The host picks a viewer (viewers list, comment profile card). The viewer gets a pop-up with Accept / Reject.
+# Accept puts them on the stage at once; Reject tells the host on the live screen.
+def _invite_age_seconds(invite):
+    return (utcnow() - invite.created_at).total_seconds()
+
+
+def _live_pending_invite(stream, user_id):
+    """The person's unanswered, not expired invitation (an expired one is closed on the spot)."""
+    invite = participant_repository.get_pending_invite(stream.id, user_id)
+    if invite and _invite_age_seconds(invite) > INVITE_LIFETIME_SECONDS:
+        participant_repository.set_invite_status(invite, "cancelled")
+        return None
+    return invite
+
+
+def _invite_dict(invite, stream=None):
+    stream = stream or invite.stream
+    return {
+        "id": invite.id,
+        "stream_id": invite.stream_id,
+        "status": invite.status,
+        "created_at": iso(invite.created_at),
+        "expires_in": max(0, int(INVITE_LIFETIME_SECONDS - _invite_age_seconds(invite))),
+        "title": stream.title,
+        "host": profile_service.user_brief(stream.host),
+        "user": profile_service.user_brief(invite.user),
+    }
+
+
+def _get_invite_for_user_or_404(stream, invite_id, user_id):
+    invite = participant_repository.get_invite(invite_id)
+    if not invite or invite.stream_id != stream.id or invite.user_id != user_id:
+        raise ApiError("Invitation not found.", 404)
+    return invite
+
+
+def _queue_invite_update(stream, invite, status):
+    """Both the host's screen and the invited person's other screens learn how the invitation ended."""
+    payload = {
+        "stream_id": stream.id,
+        "invite_id": invite.id,
+        "status": status,
+        "user": profile_service.user_brief(invite.user),
+    }
+    realtime_service.queue_event("invite:update", payload, realtime_service.user_room(stream.host_id))
+    realtime_service.queue_event("invite:update", payload, realtime_service.user_room(invite.user_id))
+
+
+def invite_viewer(stream_id, target_id, host_id):
+    """Host only: ask one viewer to join the stage."""
+    stream = _get_stream_or_404(stream_id, lock=True)
+    _require_host(stream, host_id)
+    _require_live(stream)
+    if target_id == host_id:
+        raise ApiError("You cannot invite yourself.", 400)
+    if follow_repository.is_blocked_either_way(host_id, target_id):
+        raise ApiError("You cannot invite this user.", 403, "blocked")
+
+    participant = participant_repository.get_participant(stream.id, target_id)
+    if not participant or participant.status != "active":
+        raise ApiError("This person is not watching your live stream right now.", 404, "not_in_stream")
+    if participant.role == "guest":
+        raise ApiError("This person is already on your stage.", 409, "already_guest")
+    if participant_repository.count_active_by_roles(stream.id, ["host", "guest"]) >= stream.max_participants:
+        raise ApiError("The live stream is full.", 409, "stream_full")
+    if participant_repository.get_pending_request(stream.id, target_id):
+        raise ApiError("This person already asked to join. Approve their request instead.", 409, "request_pending")
+    if _live_pending_invite(stream, target_id):
+        raise ApiError("You already invited this person.", 409, "invite_pending")
+
+    try:
+        invite = participant_repository.create_invite(stream.id, target_id)
+        host = stream.host
+        notification_service.create_notification(
+            target_id, "live_invite", "Live invitation", f"{host.full_name} invited you to join their live stream."
+        )
+        realtime_service.queue_event(
+            "invite:new",
+            {"stream_id": stream.id, "invite": _invite_dict(invite, stream)},
+            realtime_service.user_room(target_id),
+        )
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        raise ApiError("You already invited this person.", 409, "invite_pending")
+    return {"invite": _invite_dict(invite, stream)}
+
+
+def accept_invite(stream_id, invite_id, user_id):
+    """The invited viewer accepts: they are on the stage immediately."""
+    stream = _get_stream_or_404(stream_id, lock=True)  # lock so two acceptances cannot overfill the stage
+    _require_live(stream)
+    invite = _get_invite_for_user_or_404(stream, invite_id, user_id)
+    if invite.status != "pending":
+        raise ApiError("This invitation is no longer available.", 409, "invite_not_pending")
+    if _invite_age_seconds(invite) > INVITE_LIFETIME_SECONDS:
+        participant_repository.set_invite_status(invite, "cancelled")
+        db.session.commit()
+        raise ApiError("This invitation has expired.", 409, "invite_expired")
+
+    participant = require_active_member(stream, user_id)
+    if participant.role != "guest":
+        if participant_repository.count_active_by_roles(stream.id, ["host", "guest"]) >= stream.max_participants:
+            raise ApiError("The live stream is full.", 409, "stream_full")
+        participant_repository.activate_participant(participant, "guest")
+        participant_repository.cancel_pending_requests(stream.id, user_id)
+        _queue_participants(stream.id)
+    participant_repository.set_invite_status(invite, "accepted")
+    _queue_invite_update(stream, invite, "accepted")
+    db.session.commit()
+    return {"invite": _invite_dict(invite, stream), "guest": dict(profile_service.user_brief(participant.user), role="guest")}
+
+
+def reject_invite(stream_id, invite_id, user_id):
+    """The invited viewer says no: the host is told on the live screen."""
+    stream = _get_stream_or_404(stream_id, lock=True)
+    invite = _get_invite_for_user_or_404(stream, invite_id, user_id)
+    if invite.status != "pending":
+        raise ApiError("This invitation is no longer available.", 409, "invite_not_pending")
+    participant_repository.set_invite_status(invite, "rejected")
+    name = invite.user.full_name
+    notification_service.create_notification(
+        stream.host_id, "live_invite_rejected", "Invitation declined", f"{name} declined your invitation."
+    )
+    _queue_invite_update(stream, invite, "rejected")
+    db.session.commit()
+    return {"invite": _invite_dict(invite, stream)}
+
+
+def heartbeat(stream_id, user_id):
+    """Sent every few seconds by the live screen. For the host it proves the app is still there (so the
+    stream is not ended by mistake); for a viewer it puts them back after a dropped connection.
+    The answer carries the stream status, so the app also learns when the live has ended."""
+    stream = _get_stream_or_404(stream_id)
+    if user_id == stream.host_id:
+        if stream.status != "ended":
+            _touch_host(stream)
+    else:
+        restore_dropped_member(stream, user_id)
+    db.session.commit()
+    return {"stream_id": stream.id, "status": stream.status}
 
 
 # --- Host: mute the people on the stage -----------------------------------------
@@ -519,9 +765,9 @@ def verify_stream_member(stream_id, user_id):
     if stream.status == "ended":
         raise ApiError("This live stream has already ended.", 409, "stream_ended")
     _check_not_blocked(stream, user_id)
-    participant = participant_repository.get_participant(stream.id, user_id)
-    if not participant or participant.status != "active":
-        raise ApiError("Join the live stream first.", 403, "not_in_stream")
+    participant = require_active_member(stream, user_id)
+    if participant.role == "host":
+        _touch_host(stream)
     result = {
         "stream_id": stream.id,
         "role": participant.role,
@@ -531,6 +777,10 @@ def verify_stream_member(stream_id, user_id):
     }
     if participant.role == "host":
         result.update(realtime_service.mute_snapshot(stream.id))  # the host screen shows who is muted
+    invite = _live_pending_invite(stream, user_id)
+    if invite:
+        result["pending_invite"] = _invite_dict(invite, stream)  # an invitation sent while the socket was down
+    db.session.commit()
     return result
 
 
@@ -546,8 +796,11 @@ def handle_disconnect(user_id, stream_id):
     if not participant or participant.status != "active":
         return
     was_guest = participant.role == "guest"
-    participant_repository.deactivate_participant(participant, "left")
+    # "dropped" (not "left"): the app may still be on the live screen. The next time it talks to the
+    # server, restore_dropped_member() puts the person back (a guest keeps the stage spot for a while).
+    participant_repository.deactivate_participant(participant, "dropped")
     participant_repository.cancel_pending_requests(stream_id, user_id)
+    participant_repository.cancel_pending_invites(stream_id, user_id)
     _queue_viewer_count(stream_id)
     if was_guest:
         realtime_service.forget_user(stream_id, user_id)

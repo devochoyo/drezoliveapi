@@ -5,7 +5,7 @@ Relationship overview
 User 1--1 Profile, User 1--1 Wallet
 User 1--* Follow (follower / following), User 1--* BlockedUser (blocker / blocked)
 User 1--* LiveStream (as host)
-LiveStream 1--* LiveParticipant (host, guests, viewers) and 1--* JoinRequest
+LiveStream 1--* LiveParticipant (host, guests, viewers), 1--* JoinRequest and 1--* LiveInvite
 Conversation 1--* Message (a conversation always belongs to exactly two users)
 User 1--* Notification, User 1--* Transaction (wallet history)
 User 1--* Purchase (Google Play coin purchases)
@@ -127,6 +127,9 @@ class LiveStream(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     started_at = db.Column(db.DateTime)
     ended_at = db.Column(db.DateTime)
+    # Last time the host's app proved it is still there (heartbeat, polling, socket). Stored in the
+    # database so the "host is gone" check does not depend on in-memory socket state alone.
+    host_last_seen = db.Column(db.DateTime)
 
     __table_args__ = (
         db.Index("ix_live_streams_status_started", "status", "started_at"),
@@ -151,7 +154,7 @@ class LiveParticipant(db.Model):
     stream_id = db.Column(db.Integer, db.ForeignKey("live_streams.id", ondelete="CASCADE"), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     role = db.Column(db.String(10), nullable=False, default="viewer")  # host | guest | viewer
-    status = db.Column(db.String(10), nullable=False, default="active")  # active | left | removed
+    status = db.Column(db.String(10), nullable=False, default="active")  # active | left | removed | dropped (connection lost)
     joined_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     left_at = db.Column(db.DateTime)
 
@@ -189,6 +192,34 @@ class JoinRequest(db.Model):
     )
 
     stream = db.relationship("LiveStream", backref=db.backref("join_requests", lazy="dynamic"))
+    user = db.relationship("User")
+
+
+class LiveInvite(db.Model):
+    """The host asking a viewer to join the stage as a guest (the opposite of a JoinRequest)."""
+
+    __tablename__ = "live_invites"
+
+    id = db.Column(db.Integer, primary_key=True)
+    stream_id = db.Column(db.Integer, db.ForeignKey("live_streams.id", ondelete="CASCADE"), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)  # the invited viewer
+    status = db.Column(db.String(10), nullable=False, default="pending")  # pending|accepted|rejected|cancelled
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    resolved_at = db.Column(db.DateTime)
+
+    __table_args__ = (
+        db.Index("ix_live_invites_stream_status", "stream_id", "status"),
+        # One pending invitation per viewer per stream
+        db.Index(
+            "uq_live_invite_pending",
+            "stream_id",
+            "user_id",
+            unique=True,
+            postgresql_where=db.text("status = 'pending'"),
+        ),
+    )
+
+    stream = db.relationship("LiveStream", backref=db.backref("invites", lazy="dynamic"))
     user = db.relationship("User")
 
 

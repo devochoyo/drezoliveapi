@@ -60,3 +60,18 @@ def increment_likes(stream):
 def list_open_streams():
     """Every stream that has not ended (created or live)."""
     return LiveStream.query.filter(LiveStream.status.in_(ACTIVE_STATUSES)).all()
+
+
+def touch_host(stream, when=None):
+    """Remember that the host's app was heard from just now."""
+    stream.host_last_seen = when or utcnow()
+    db.session.flush()
+
+
+def touch_all_open_hosts(when=None):
+    """Used when the server starts: every open stream gets a fresh 'host seen' time, so a restart
+    never makes a healthy stream look abandoned."""
+    LiveStream.query.filter(LiveStream.status.in_(ACTIVE_STATUSES)).update(
+        {"host_last_seen": when or utcnow()}, synchronize_session=False
+    )
+    db.session.flush()

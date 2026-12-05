@@ -123,6 +123,12 @@ Returns the same shape as register. Wrong details: `401 invalid_credentials`.
 ### POST `/auth/refresh`  (send the refresh token)
 Returns `{ "access_token": "..." }`.
 
+### POST `/auth/change-password`  (logged in)
+```json
+{ "current_password": "old password", "new_password": "min8chars" }
+```
+Wrong current password: `403 wrong_password`. The new password follows the same rules as registration and must differ from the old one.
+
 ### POST `/auth/forgot-password`
 ```json
 { "email": "james@example.com" }
@@ -148,7 +154,8 @@ Errors: `400 invalid_reset_token`.
 ```
 
 ### PUT `/users/me`
-Send any of: `full_name`, `bio` (max 300), `avatar_url` (full http(s) link), `country` (2-letter code). Returns the updated profile.
+Send any of: `full_name`, `bio` (max 300), `avatar_url` (full http(s) link), `country` (2-letter code), `username` (3-30 letters/numbers/underscores, must be free: `409 username_taken`) and `email`.
+Changing the **email** also needs `current_password` in the same body (`400 password_required`, `403 wrong_password`, `409 email_taken`). Everything is checked before anything is saved, so a rejected field changes nothing. Returns the updated profile. To change the password use `POST /auth/change-password`.
 > The API stores an image **link**. It does not store uploaded files; upload images to your own storage (Firebase Storage, S3...) and send the URL.
 
 ### GET `/users?search=james`  (Friends screen)
@@ -259,6 +266,26 @@ Errors: `409 stream_full`, `409 requester_left`, `409 request_not_pending`.
 ### POST `/live/streams/<id>/participants/<user_id>/remove`   (host)
 Returns `{ "removed_user_id": 3, "kicked": true }`. The guest is kicked from the VideoSDK room and becomes a viewer who may rejoin.
 If `kicked` is `false`, VideoSDK could not be reached; the app should also stop that guest's video.
+
+### POST `/live/streams/<id>/heartbeat`   (host, viewer or guest)
+Sent every ~10 seconds by the live screen. Answer: `{ "stream_id", "status" }` (`status` is `ended` when the live is over, so the app can close the screen).
+For the host it records "the host is still here" in the database (`live_streams.host_last_seen`), which is what keeps the stream from being ended by mistake.
+For a viewer or guest it puts them back on the stream if their connection had only dropped. `GET /live/streams/mine/active` (host) and `GET /live/streams/<id>` also count as a heartbeat.
+
+### Inviting a viewer to the stage (host → viewer)
+| Method | Path | Who | What it does |
+|---|---|---|---|
+| POST | `/live/streams/<id>/invites` `{ "user_id": 7 }` | host | Sends an invitation to a viewer who is watching right now. Answer: `{ "invite": {...} }` |
+| POST | `/live/streams/<id>/invites/<invite_id>/accept` | the invited viewer | The viewer becomes a guest at once. Answer: `{ "invite", "guest" }`; then call `/join` again to get the guest role/token |
+| POST | `/live/streams/<id>/invites/<invite_id>/reject` | the invited viewer | The host is told on the live screen |
+
+`invite` is `{ "id", "stream_id", "status": "pending", "created_at", "expires_in", "title", "host": {user card}, "user": {user card} }`. An invitation expires after 60 seconds (`409 invite_expired`).
+Errors on invite: `404 not_in_stream`, `409 already_guest`, `409 invite_pending`, `409 request_pending` (they already asked to join: approve that instead), `409 stream_full`, `403 blocked`.
+`GET /live/streams/<id>/viewers` (host) now returns `role` and `invited` (true while an invitation is waiting) for every person, so the list can show an **Invite** or **Invited** button.
+
+### Diamonds on each video tile
+`stream:participants`, `GET /live/streams/<id>` (`participants`) and `flower:new` carry the diamonds each person earned **during this live**:
+`participants[].diamonds`, and `flower:new.recipient_diamonds` (the recipient's new total). The app shows it on the guest's tile and formats it like TikTok (`999`, `1.0K`, `1.2K`, `12.3K`).
 
 ### Comments, flower animations and live counts
 These run over **WebSocket** (section 16), not REST: send comments with the `comment:send` event and listen for `comment:new`, `flower:new`,
@@ -580,12 +607,14 @@ Acknowledgement shape is the same as REST: `{ "success": true, "message": "OK", 
 | Event | Sent to | Payload |
 |---|---|---|
 | `comment:new` | live room | `{ "stream_id", "user": {id, username, full_name, avatar_url}, "text", "created_at" }` |
-| `flower:new` | live room | `{ "gift_id", "stream_id", "quantity", "sender": {user card}, "recipient": {user card}, "created_at" }`: show sender photo + name + flower animation with `×quantity` |
+| `flower:new` | live room | `{ "gift_id", "stream_id", "quantity", "sender": {user card}, "recipient": {user card}, "recipient_diamonds", "created_at" }`: show sender photo + name + flower animation with `×quantity` |
 | `stream:viewer_count` | live room | `{ "stream_id", "viewer_count", "viewer_count_display" }` (e.g. `"1.2K"`) |
 | `stream:like_count` | live room | `{ "stream_id", "like_count" }` |
-| `stream:participants` | live room | `{ "stream_id", "participants": [ {user card, "role": "host" or "guest"} ] }`: rebuild the video grid |
+| `stream:participants` | live room | `{ "stream_id", "participants": [ {user card, "role": "host" or "guest", "muted", "diamonds"} ] }`: rebuild the video grid |
 | `stream:ended` | live room | `{ "stream_id" }`: close the screen; the server then empties the room |
 | `join_request:new` | the host | `{ "stream_id", "request": { "id", "status", "user": {user card} } }`: add a tile with an Approve button |
+| `invite:new` | the invited viewer | `{ "stream_id", "invite": {...} }`: show an Accept / Reject pop-up. An invitation sent while the socket was down is returned as `pending_invite` in the `stream:join` acknowledgement |
+| `invite:update` | the host and the invited viewer | `{ "stream_id", "invite_id", "status": "accepted" or "rejected", "user": {user card} }`: tell the host on the live screen (e.g. "Ann declined your invitation") |
 | `join_request:update` | the requester | `{ "stream_id", "request_id", "status": "approved" or "rejected" }`: if approved, call REST `/join` again to get the guest role |
 | `stream:mute` | a guest who was muted/unmuted, one event per guest, also for mute-all/unmute-all (their private room) | `{ "stream_id", "muted" }`: a guest must switch the microphone off (and may not switch it on) while `muted` is true; comments are never blocked by a mute |
 | `stream:mute_state` | the host's private room | `{ "stream_id", "all_muted", "muted_user_ids": [...] }`: lets the host screen show who is muted |
@@ -709,5 +738,7 @@ Notifications: the post's author gets a `post_like` or `post_comment` notificati
 
 - `GET /api/v1/live/streams/mine/active` returns the host's own open stream (`{"stream": null}` when none), so the app can offer to rejoin it.
 - `GET /api/v1/live/streams/<id>/viewers` (host only) lists the people watching right now.
-- **Automatic end:** every 30 seconds the server checks all open streams. A stream whose host has not been inside its live room for 5 minutes is ended automatically (viewers receive `stream:ended`). Set `DISABLE_HOST_WATCHDOG=true` to turn this off.
+- **Automatic end:** every 30 seconds the server checks all open streams. A stream is ended automatically (viewers receive `stream:ended`) only when **both** signals say the host is gone for 5 minutes: the host is not inside the live room, **and** the host's app has not talked to the server (heartbeat, `mine/active`, stream details, `stream:join`) in that time. The "host last seen" time is stored in the database, so a socket that dropped without rejoining the room, or a server restart (every open stream gets a fresh time at start-up), no longer ends a healthy live. `HOST_ABSENT_LIMIT_SECONDS` (default 300, minimum 60) changes the 5 minutes; `DISABLE_HOST_WATCHDOG=true` turns the check off.
+- **Dropped connections:** when a viewer's or guest's socket stays closed for 30 seconds they are marked `dropped` (not `left`). The next time their app talks to the server (heartbeat, stream details, like, request to join, flowers, `stream:join`, or `/join` again) they are put back; a guest keeps the stage spot for 2 minutes if there is still room. Someone who pressed Leave, or was removed by the host, is never put back automatically.
+- Run the database migration after updating (`flask --app app db upgrade`): it adds `live_streams.host_last_seen` and the `live_invites` table.
 - Error responses for server-side problems (5xx) and unknown routes no longer contain internal details; those are only written to the server log.

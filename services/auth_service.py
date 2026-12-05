@@ -106,6 +106,21 @@ def refresh_access_token(user_id):
     return {"access_token": create_access_token(identity=str(user.id))}
 
 
+def change_password(user_id, current_password, new_password):
+    """Logged-in user changes the password (the Edit profile screen)."""
+    user = user_repository.get_user_by_id(user_id)
+    if not user or not user.is_active:
+        raise ApiError("Account not available.", 401, "invalid_user")
+    if not isinstance(current_password, str) or not check_password_hash(user.password_hash, current_password):
+        raise ApiError("Your current password is not correct.", 403, "wrong_password")
+    _validate_password(new_password)
+    if new_password == current_password:
+        raise ApiError("Choose a password that is different from the current one.", 400)
+    user_repository.update_password(user, generate_password_hash(new_password))
+    db.session.commit()
+    return {}
+
+
 # --- Password reset ---------------------------------------------------------
 def _hash_token(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()

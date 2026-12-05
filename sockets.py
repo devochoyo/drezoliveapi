@@ -29,7 +29,7 @@ from services.api_service import ApiError, to_positive_int
 
 logger = logging.getLogger(__name__)
 
-DISCONNECT_GRACE_SECONDS = 15  # time a dropped viewer/guest has to reconnect before counting as "left"
+DISCONNECT_GRACE_SECONDS = 30  # time a dropped viewer/guest has to reconnect before they are marked as dropped
 MAX_COMMENT_LENGTH = 200
 
 
@@ -245,4 +245,13 @@ def start_host_watchdog(app):
     if getattr(start_host_watchdog, "_started", False):
         return
     start_host_watchdog._started = True
+    try:
+        with app.app_context():
+            live_stream_service.mark_hosts_present_after_boot()
+    except Exception:
+        logger.exception("Could not reset the host presence times at start-up")
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
     socketio.start_background_task(_watch_hosts, app)

@@ -74,6 +74,15 @@ def auth_refresh():
     return success_response("Token refreshed.", auth_service.refresh_access_token(user_id))
 
 
+@auth_bp.route("/change-password", methods=["POST"])
+@jwt_required()
+def auth_change_password():
+    data = get_json_body()
+    require_fields(data, ["current_password", "new_password"])
+    result = auth_service.change_password(get_current_user_id(), data["current_password"], data["new_password"])
+    return success_response("Password changed.", result)
+
+
 @auth_bp.route("/forgot-password", methods=["POST"])
 def auth_forgot_password():
     data = get_json_body()
@@ -279,6 +288,36 @@ def live_approve_request(stream_id, request_id):
 def live_reject_request(stream_id, request_id):
     result = live_stream_service.reject_request(stream_id, request_id, get_current_user_id())
     return success_response("Request rejected.", result)
+
+
+@live_bp.route("/streams/<int:stream_id>/heartbeat", methods=["POST"])
+@jwt_required()
+def live_heartbeat(stream_id):
+    return success_response("OK.", live_stream_service.heartbeat(stream_id, get_current_user_id()))
+
+
+@live_bp.route("/streams/<int:stream_id>/invites", methods=["POST"])
+@jwt_required()
+def live_invite_viewer(stream_id):
+    data = get_json_body()
+    require_fields(data, ["user_id"])
+    target_id = to_positive_int(data["user_id"], "user_id")
+    result = live_stream_service.invite_viewer(stream_id, target_id, get_current_user_id())
+    return success_response("Invitation sent.", result, 201)
+
+
+@live_bp.route("/streams/<int:stream_id>/invites/<int:invite_id>/accept", methods=["POST"])
+@jwt_required()
+def live_accept_invite(stream_id, invite_id):
+    result = live_stream_service.accept_invite(stream_id, invite_id, get_current_user_id())
+    return success_response("Invitation accepted.", result)
+
+
+@live_bp.route("/streams/<int:stream_id>/invites/<int:invite_id>/reject", methods=["POST"])
+@jwt_required()
+def live_reject_invite(stream_id, invite_id):
+    result = live_stream_service.reject_invite(stream_id, invite_id, get_current_user_id())
+    return success_response("Invitation declined.", result)
 
 
 @live_bp.route("/streams/<int:stream_id>/participants/<int:user_id>/remove", methods=["POST"])

@@ -2,7 +2,7 @@
 from sqlalchemy import case, func
 
 from extensions import db
-from model.model import JoinRequest, LiveParticipant, utcnow
+from model.model import JoinRequest, LiveInvite, LiveParticipant, utcnow
 
 
 # --- Participants -----------------------------------------------------------
@@ -21,6 +21,15 @@ def activate_participant(participant, role):
     participant.role = role
     participant.status = "active"
     participant.joined_at = utcnow()
+    participant.left_at = None
+    db.session.flush()
+
+
+def restore_participant(participant, role):
+    """Puts someone whose connection dropped back on the stream (keeps their original join time,
+    so a guest does not jump to the end of the stage)."""
+    participant.role = role
+    participant.status = "active"
     participant.left_at = None
     db.session.flush()
 
@@ -128,6 +137,43 @@ def set_request_status(join_request, status):
 def cancel_pending_requests(stream_id, user_id=None):
     """Cancel pending requests of one user, or of everyone when user_id is None."""
     query = JoinRequest.query.filter_by(stream_id=stream_id, status="pending")
+    if user_id is not None:
+        query = query.filter_by(user_id=user_id)
+    query.update({"status": "cancelled", "resolved_at": utcnow()}, synchronize_session=False)
+    db.session.flush()
+
+
+# --- Host invitations -------------------------------------------------------
+def create_invite(stream_id, user_id):
+    invite = LiveInvite(stream_id=stream_id, user_id=user_id, status="pending")
+    db.session.add(invite)
+    db.session.flush()
+    return invite
+
+
+def get_invite(invite_id):
+    return db.session.get(LiveInvite, invite_id)
+
+
+def get_pending_invite(stream_id, user_id):
+    return LiveInvite.query.filter_by(stream_id=stream_id, user_id=user_id, status="pending").first()
+
+
+def pending_invite_user_ids(stream_id):
+    """The viewers who currently have an unanswered invitation (the host's list shows 'Invited')."""
+    rows = db.session.query(LiveInvite.user_id).filter_by(stream_id=stream_id, status="pending").all()
+    return {user_id for (user_id,) in rows}
+
+
+def set_invite_status(invite, status):
+    invite.status = status
+    invite.resolved_at = utcnow()
+    db.session.flush()
+
+
+def cancel_pending_invites(stream_id, user_id=None):
+    """Cancel the pending invitations of one viewer, or of everyone when user_id is None."""
+    query = LiveInvite.query.filter_by(stream_id=stream_id, status="pending")
     if user_id is not None:
         query = query.filter_by(user_id=user_id)
     query.update({"status": "cancelled", "resolved_at": utcnow()}, synchronize_session=False)

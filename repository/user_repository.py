@@ -45,6 +45,16 @@ def update_full_name(user, full_name):
     db.session.flush()
 
 
+def update_username(user, username):
+    user.username = username
+    db.session.flush()
+
+
+def update_email(user, email):
+    user.email = email
+    db.session.flush()
+
+
 def search_users(search, excluded_ids, limit, offset):
     """Active users, newest first. Optionally filtered by name/username."""
     query = User.query.filter(User.is_active.is_(True))
