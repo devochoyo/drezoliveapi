@@ -40,7 +40,8 @@ class User(db.Model):
     username = db.Column(db.String(50), unique=True, nullable=False)
     full_name = db.Column(db.String(120), nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
-    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)  # False = suspended by an admin
+    suspension_reason = db.Column(db.String(255))  # shown on the app's "account suspended" page
     referral_code = db.Column(db.String(12), nullable=False)  # the code this user shares with friends
     referred_by_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), index=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
@@ -130,6 +131,11 @@ class LiveStream(db.Model):
     # Last time the host's app proved it is still there (heartbeat, polling, socket). Stored in the
     # database so the "host is gone" check does not depend on in-memory socket state alone.
     host_last_seen = db.Column(db.DateTime)
+    # The text box the host shows on top of the video. x / y are its position as a share (0..1)
+    # of the free space in the video area, so it lands in the same place on every phone size.
+    overlay_text = db.Column(db.String(100))
+    overlay_x = db.Column(db.Float, nullable=False, default=0.5, server_default="0.5")
+    overlay_y = db.Column(db.Float, nullable=False, default=0.6, server_default="0.6")
 
     __table_args__ = (
         db.Index("ix_live_streams_status_started", "status", "started_at"),
@@ -327,6 +333,8 @@ class Wallet(db.Model):
     diamonds = db.Column(db.BigInteger, nullable=False, default=0, server_default="0")
     # Flowers received that do not yet make a whole diamond (e.g. 1 of the 2 needed)
     diamond_remainder = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    # Host share of guests' gifts that does not yet make a whole flower, in hundredths of a flower
+    host_share_remainder = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     # The database itself refuses negative balances - a last safety net
@@ -463,7 +471,10 @@ class Gift(db.Model):
     quantity = db.Column(db.Integer, nullable=False)  # how many items
     item_code = db.Column(db.String(30), nullable=False, default="flower", server_default="flower")
     unit_cost = db.Column(db.Integer, nullable=False, default=1, server_default="1")  # flowers per item when sent
-    diamonds_earned = db.Column(db.Integer, nullable=False, default=0)
+    diamonds_earned = db.Column(db.Integer, nullable=False, default=0)  # earned by the recipient
+    # The host's share of a gift sent to a GUEST (both 0 for gifts sent to the host)
+    host_flowers = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    host_diamonds = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     request_id = db.Column(db.String(64))  # client-made id that prevents double processing
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
@@ -636,3 +647,26 @@ class PostComment(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
     user = db.relationship("User")
+
+
+# ---------------------------------------------------------------------------
+# Reports about live streams (reviewed on the admin dashboard)
+# ---------------------------------------------------------------------------
+class LiveReport(db.Model):
+    __tablename__ = "live_reports"
+
+    id = db.Column(db.Integer, primary_key=True)
+    stream_id = db.Column(db.Integer, db.ForeignKey("live_streams.id", ondelete="CASCADE"), nullable=False, index=True)
+    reporter_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    host_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    reason = db.Column(db.String(30), nullable=False)
+    details = db.Column(db.String(500), nullable=False)
+    status = db.Column(db.String(12), nullable=False, default="new")  # new | suspended | dismissed
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    resolved_at = db.Column(db.DateTime)
+
+    __table_args__ = (db.Index("ix_live_reports_status_created", "status", "created_at"),)
+
+    stream = db.relationship("LiveStream")
+    reporter = db.relationship("User", foreign_keys=[reporter_id])
+    host = db.relationship("User", foreign_keys=[host_id])

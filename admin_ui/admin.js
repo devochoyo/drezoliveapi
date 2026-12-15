@@ -55,7 +55,8 @@
     copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
     check: ["M20 6L9 17l-5-5"],
     x: ["M18 6L6 18", "M6 6l12 12"],
-    search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.3-4.3"]
+    search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.3-4.3"],
+    reports: ["M4 22V4", "M4 4h13l-2 4 2 4H4"]
   };
 
   function icon(name, size) {
@@ -194,18 +195,20 @@
   // ===========================================================================
   var STATUS_TEXT = {
     pending: "Pending", approved: "Approved", processing: "Processing", completed: "Paid", rejected: "Rejected",
-    live: "Live", created: "Starting", ended: "Ended", active: "Active", disabled: "Disabled"
+    live: "Live", created: "Starting", ended: "Ended", active: "Active", disabled: "Suspended",
+    "new": "New", suspended: "Suspended", dismissed: "Dismissed"
   };
   var STATUS_CLASS = {
     pending: "warn", approved: "info", processing: "info", completed: "good", rejected: "bad",
-    live: "good", created: "warn", ended: "", active: "good", disabled: "bad"
+    live: "good", created: "warn", ended: "", active: "good", disabled: "bad",
+    "new": "warn", suspended: "bad", dismissed: ""
   };
   function badge(status, label) {
     return h("span", { class: "badge " + (STATUS_CLASS[status] || ""), text: label || STATUS_TEXT[status] || humanize(status) });
   }
 
   function avatar(user, large) {
-    var name = (user.full_name || user.username || "?").trim();
+    var name = (user.username || "?").trim();
     return h("span", { class: "avatar c" + (Number(user.id) % 6) + (large ? " lg" : ""), "aria-hidden": "true", text: name.charAt(0).toUpperCase() });
   }
 
@@ -213,12 +216,12 @@
     return h("div", { class: "user-cell" },
       avatar(user),
       h("div", null,
-        h("div", { class: "cell-main", text: user.full_name }),
-        h("div", { class: "cell-sub", text: "@" + user.username })));
+        h("div", { class: "cell-main", text: "@" + user.username }),
+        user.email ? h("div", { class: "cell-sub", text: user.email }) : null));
   }
 
   function userLink(user) {
-    return h("a", { href: "#users/" + user.id, text: user.full_name });
+    return h("a", { href: "#users/" + user.id, text: "@" + user.username });
   }
 
   function statCell(label, value, sub, dot) {
@@ -327,14 +330,87 @@
     }, input, h("button", { class: "btn btn-primary", type: "submit" }, icon("search", 16), "Search"));
   }
 
-  function setPendingBadge(count) {
-    var badgeEl = document.getElementById("pendingBadge");
+  function setBadgeCount(id, count) {
+    var badgeEl = document.getElementById(id);
     if (!badgeEl) return;
     badgeEl.textContent = count > 99 ? "99+" : String(count);
     badgeEl.hidden = !(count > 0);
   }
+  function setPendingBadge(count) { setBadgeCount("pendingBadge", count); }
+  function setReportsBadge(count) { setBadgeCount("reportsBadge", count); }
   function refreshPendingBadge() {
-    api("GET", "/overview").then(function (d) { setPendingBadge(d.pending_withdrawals || 0); }).catch(function () { /* ignore */ });
+    api("GET", "/overview").then(function (d) {
+      setPendingBadge(d.pending_withdrawals || 0);
+      setReportsBadge(d.new_reports || 0);
+    }).catch(function () { /* ignore */ });
+  }
+
+  // Asks the admin for an optional reason, then suspends the account (the user sees the reason on their phone)
+  function suspendDialog(user) {
+    return new Promise(function (resolve) {
+      var reason = h("textarea", { class: "input", rows: "3", maxlength: "255", placeholder: "Reason shown to the user (optional)" });
+      var error = h("div", { class: "modal-error", hidden: true });
+      var cancel = h("button", { class: "btn", type: "button", text: "Cancel" });
+      var ok = h("button", { class: "btn btn-danger", type: "button", text: "Suspend user" });
+      var overlay = h("div", { class: "modal-overlay" },
+        h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Suspend @" + user.username },
+          h("h2", { text: "Suspend @" + user.username + "?" }),
+          h("p", { text: "Their live ends now, they are logged out and cannot use the app until you restore the account." }),
+          error,
+          h("div", { class: "field" }, h("label", { text: "Reason" }), reason),
+          h("div", { class: "modal-actions" }, cancel, ok)));
+      function close(result) {
+        document.removeEventListener("keydown", onKey);
+        overlay.remove();
+        resolve(result);
+      }
+      function onKey(event) { if (event.key === "Escape") close(false); }
+      cancel.addEventListener("click", function () { close(false); });
+      overlay.addEventListener("click", function (event) { if (event.target === overlay) close(false); });
+      ok.addEventListener("click", async function () {
+        ok.disabled = true;
+        try {
+          await api("POST", "/users/" + user.id + "/suspend", { reason: reason.value.trim() });
+          close(true);
+        } catch (e) {
+          error.textContent = e.message;
+          error.hidden = false;
+          ok.disabled = false;
+        }
+      });
+      document.addEventListener("keydown", onKey);
+      document.body.appendChild(overlay);
+      reason.focus();
+    });
+  }
+
+  // Suspend or restore button; done() runs after a change
+  function suspendButton(user, done) {
+    if (user.is_active) {
+      return h("button", {
+        class: "btn btn-danger-outline", type: "button", text: "Suspend user",
+        onclick: async function () {
+          if (await suspendDialog(user)) { toast("@" + user.username + " was suspended."); refreshPendingBadge(); done(); }
+        }
+      });
+    }
+    return h("button", {
+      class: "btn btn-good", type: "button", text: "Unsuspend",
+      onclick: async function (event) {
+        var button = event.currentTarget;
+        var yes = await confirmDialog({ title: "Restore @" + user.username + "?", message: "They can log in and go live again.", confirmLabel: "Unsuspend" });
+        if (!yes) return;
+        button.disabled = true;
+        try {
+          await api("POST", "/users/" + user.id + "/unsuspend");
+          toast("@" + user.username + " was restored.");
+          done();
+        } catch (error) {
+          toast(error.message, true);
+          button.disabled = false;
+        }
+      }
+    });
   }
 
   // ===========================================================================
@@ -348,6 +424,7 @@
     run(body, async function () {
       var d = await api("GET", "/overview");
       setPendingBadge(d.pending_withdrawals || 0);
+      setReportsBadge(d.new_reports || 0);
       var pending = d.pending_withdrawals || 0;
       var coins = d.coins;
 
@@ -389,14 +466,14 @@
     var state = { page: 1, perPage: 25, search: "" };
     var root = h("div");
     var body = h("div");
-    root.append(pageHead("Users", "Everyone who has signed up."), searchBar(state, "Search by name, username, email or ID", load), body);
+    root.append(pageHead("Users", "Everyone who has signed up."), searchBar(state, "Search by username, email or ID", load), body);
 
     function load() {
       run(body, async function () {
         var query = "?page=" + state.page + "&per_page=" + state.perPage + "&search=" + encodeURIComponent(state.search);
         var d = await api("GET", "/users" + query);
         if (!d.users.length) {
-          return emptyState(state.search ? "No users match your search" : "No users yet", state.search ? "Try a different name, email or ID." : "People will appear here after they sign up.");
+          return emptyState(state.search ? "No users match your search" : "No users yet", state.search ? "Try a different username, email or ID." : "People will appear here after they sign up.");
         }
         return h("div", null,
           table([
@@ -428,8 +505,9 @@
         h("div", { class: "page-head" },
           h("div", { class: "user-cell" },
             avatar(u, true),
-            h("div", null, h("h1", { text: u.full_name }), h("p", { class: "sub muted", text: "@" + u.username }))),
-          h("div", { class: "actions" }, badge(u.is_active ? "active" : "disabled"))),
+            h("div", null, h("h1", { text: "@" + u.username }), h("p", { class: "sub muted", text: u.email }))),
+          h("div", { class: "actions" }, badge(u.is_active ? "active" : "disabled"), suspendButton(u, function () { navigate(); }))),
+        u.is_active ? null : h("div", { class: "notice" }, "Suspended" + (u.suspension_reason ? ": " + u.suspension_reason : ".")),
         h("div", { class: "strip" },
           statCell("Coins", u.coins),
           statCell("Flowers", u.flowers),
@@ -1006,8 +1084,8 @@
       var errorBox = h("div", { class: "modal-error", hidden: true, role: "alert" });
       var cancel = h("button", { class: "btn", type: "button", text: "Cancel" });
       var ok = h("button", { class: "btn btn-primary", type: "button", text: "Credit" });
-      var card = h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Credit " + user.full_name },
-        h("h2", { text: "Credit " + user.full_name }),
+      var card = h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Credit @" + user.username },
+        h("h2", { text: "Credit @" + user.username }),
         h("p", { text: "@" + user.username + " currently has " + num(user.coins) + " coins." }),
         errorBox,
         h("div", { class: "field" }, h("label", { for: "creditCoins", text: "Number of coins" }), input),
@@ -1027,7 +1105,7 @@
         card.replaceChildren(h("div", { class: "modal-success" },
           h("div", { class: "tick" }, icon("check", 28)),
           h("h2", { text: "Coins credited" }),
-          h("p", { text: num(coins) + " coins were added to " + user.full_name + ". New balance: " + num(data.coins) + " coins." }),
+          h("p", { text: num(coins) + " coins were added to @" + user.username + ". New balance: " + num(data.coins) + " coins." }),
           h("div", { class: "modal-actions" }, (function () {
             var done = h("button", { class: "btn btn-primary", type: "button", text: "Done" });
             done.addEventListener("click", function () { close(data); });
@@ -1077,14 +1155,14 @@
     var state = { page: 1, perPage: 25, search: "" };
     var root = h("div");
     var body = h("div");
-    root.append(pageHead("Credit user", "Find a user and add coins to their wallet."), searchBar(state, "Search by name, username, email or ID", load), body);
+    root.append(pageHead("Credit user", "Find a user and add coins to their wallet."), searchBar(state, "Search by username, email or ID", load), body);
 
     function load() {
       run(body, async function () {
         var query = "?page=" + state.page + "&per_page=" + state.perPage + "&search=" + encodeURIComponent(state.search);
         var d = await api("GET", "/users" + query);
         if (!d.users.length) {
-          return emptyState(state.search ? "No users match your search" : "No users yet", state.search ? "Try a different name, email or ID." : "People will appear here after they sign up.");
+          return emptyState(state.search ? "No users match your search" : "No users yet", state.search ? "Try a different username, email or ID." : "People will appear here after they sign up.");
         }
         return h("div", null,
           table([
@@ -1109,6 +1187,92 @@
   }
 
   // ===========================================================================
+  // Reports about live streams
+  // ===========================================================================
+  var REPORT_FILTERS = [["new", "New"], ["suspended", "Suspended"], ["dismissed", "Dismissed"], ["all", "All"]];
+
+  function viewReports() {
+    var state = { page: 1, perPage: 20, status: "new" };
+    var root = h("div");
+    var segments = h("div", { class: "segments", role: "tablist" });
+    var body = h("div");
+    root.append(pageHead("Reports", "Live streams reported by users. Suspending logs the user out and ends their live.",
+      h("button", { class: "btn", type: "button", text: "Refresh", onclick: function () { load(); } })), segments, body);
+
+    function drawSegments() {
+      segments.replaceChildren.apply(segments, REPORT_FILTERS.map(function (f) {
+        return h("button", {
+          class: "segment" + (state.status === f[0] ? " active" : ""), type: "button", role: "tab",
+          "aria-selected": state.status === f[0] ? "true" : "false", text: f[1],
+          onclick: function () { state.status = f[0]; state.page = 1; drawSegments(); load(); }
+        });
+      }));
+    }
+
+    function actions(r) {
+      var cells = [];
+      var done = function () { load(true); };
+      if (r.status === "new" && r.host.is_active) cells.push(suspendButton(Object.assign({}, r.host), done));
+      if (!r.host.is_active) cells.push(suspendButton(r.host, done));
+      if (r.status === "new" && r.stream_status !== "ended") {
+        cells.push(h("button", {
+          class: "btn btn-small", type: "button", text: "End live",
+          onclick: async function (event) {
+            var button = event.currentTarget;
+            var yes = await confirmDialog({ title: "End this live?", message: "The stream stops for the host and everyone watching.", confirmLabel: "End live", danger: true });
+            if (!yes) return;
+            button.disabled = true;
+            try {
+              await api("POST", "/live-streams/" + r.stream_id + "/end");
+              toast("Stream #" + r.stream_id + " ended.");
+              load(true);
+            } catch (error) { toast(error.message, true); button.disabled = false; }
+          }
+        }));
+      }
+      if (r.status === "new") {
+        cells.push(h("button", {
+          class: "btn btn-small", type: "button", text: "Dismiss",
+          onclick: async function (event) {
+            event.currentTarget.disabled = true;
+            try { await api("POST", "/reports/" + r.id + "/dismiss"); load(true); } catch (error) { toast(error.message, true); event.currentTarget.disabled = false; }
+          }
+        }));
+      }
+      cells.push(h("a", { class: "btn btn-small", href: "#users/" + r.host.id, text: "View user" }));
+      return h("div", { class: "row-actions" }, cells);
+    }
+
+    function load(silent) {
+      run(body, async function () {
+        var query = "?page=" + state.page + "&per_page=" + state.perPage + "&status=" + encodeURIComponent(state.status);
+        var d = await api("GET", "/reports" + query);
+        setReportsBadge(d.new_count || 0);
+        if (!d.reports.length) {
+          return emptyState(state.status === "new" ? "No new reports" : "Nothing here", state.status === "new" ? "When someone reports a live, it shows up here." : "There are no reports in this list.");
+        }
+        return h("div", null,
+          table([
+            { label: "Reported host", render: function (r) { return userCell(r.host); } },
+            { label: "From", render: function (r) { return "@" + r.reporter.username; } },
+            {
+              label: "Reason", render: function (r) {
+                return h("div", null, h("div", { class: "cell-main", text: humanize(r.reason) }), h("div", { class: "cell-sub", text: r.details }));
+              }
+            },
+            { label: "Sent", nowrap: true, render: function (r) { return when(r.created_at); } },
+            { label: "Status", render: function (r) { return badge(r.status); } },
+            { label: "", render: actions }
+          ], d.reports),
+          pager(state, d.total, load));
+      }, silent);
+    }
+    drawSegments();
+    load();
+    return root;
+  }
+
+  // ===========================================================================
   // Navigation and routing
   // ===========================================================================
   var NAV = [
@@ -1118,6 +1282,7 @@
     { key: "purchases", label: "Coin purchases", icon: "coins" },
     { key: "withdrawals", label: "Withdrawal requests", icon: "withdrawals", badge: true },
     { key: "streams", label: "Live streams", icon: "streams" },
+    { key: "reports", label: "Reports", icon: "reports", badgeId: "reportsBadge" },
     { group: "Configuration" },
     { key: "settings", label: "Prices and settings", icon: "settings" },
     { key: "packages", label: "Coin packages", icon: "packages" },
@@ -1131,6 +1296,7 @@
     purchases: function () { return viewPurchases(); },
     withdrawals: function (arg) { return arg ? viewWithdrawalDetail(arg) : viewWithdrawals(); },
     streams: function () { return viewStreams(); },
+    reports: function () { return viewReports(); },
     settings: function () { return viewSettings(); },
     packages: function () { return viewPackages(); },
     gifts: function () { return viewGiftItems(); }
@@ -1144,7 +1310,8 @@
       }
       navBox.appendChild(h("a", { class: "side-link", href: "#" + item.key, "data-key": item.key },
         icon(item.icon), h("span", { class: "label", text: item.label }),
-        item.badge ? h("span", { class: "nav-badge", id: "pendingBadge", hidden: true, "aria-label": "pending requests" }) : null));
+        item.badge ? h("span", { class: "nav-badge", id: "pendingBadge", hidden: true, "aria-label": "pending requests" }) : null,
+        item.badgeId ? h("span", { class: "nav-badge", id: item.badgeId, hidden: true, "aria-label": "new reports" }) : null));
     });
     var logout = document.getElementById("logoutBtn");
     logout.appendChild(icon("logout"));

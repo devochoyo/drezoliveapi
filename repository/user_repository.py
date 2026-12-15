@@ -1,6 +1,4 @@
 """Database functions for users."""
-from sqlalchemy import or_
-
 from extensions import db
 from model.model import User
 
@@ -40,13 +38,9 @@ def update_password(user, password_hash):
     db.session.flush()
 
 
-def update_full_name(user, full_name):
-    user.full_name = full_name
-    db.session.flush()
-
-
 def update_username(user, username):
     user.username = username
+    user.full_name = username  # the old column only mirrors the username
     db.session.flush()
 
 
@@ -56,11 +50,11 @@ def update_email(user, email):
 
 
 def search_users(search, excluded_ids, limit, offset):
-    """Active users, newest first. Optionally filtered by name/username."""
+    """Active users, newest first. Optionally filtered by username."""
     query = User.query.filter(User.is_active.is_(True))
     if excluded_ids:
         query = query.filter(~User.id.in_(list(excluded_ids)))
     if search:
         pattern = f"%{search}%"
-        query = query.filter(or_(User.full_name.ilike(pattern), User.username.ilike(pattern)))
+        query = query.filter(User.username.ilike(pattern))
     return query.order_by(User.id.desc()).limit(limit).offset(offset).all()

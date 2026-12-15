@@ -56,14 +56,14 @@ def reward_first_purchase(referrer_wallet, buyer_id, purchase):
     buyer = user_repository.get_user_by_id(buyer_id)
     reference = wallet_service.new_reference("referral_reward")
     coin_service.add_coins(
-        referrer_wallet, reward, "referral_reward", reference, f"Referral reward from {buyer.full_name}"
+        referrer_wallet, reward, "referral_reward", reference, f"Referral reward from {buyer.username}"
     )
     referral_repository.create_reward(referrer_wallet.user_id, buyer_id, purchase.id, reward)
     notification_service.create_notification(
         referrer_wallet.user_id,
         "referral_reward",
         "Referral reward",
-        f"You earned {reward} coins because {buyer.full_name} made their first purchase.",
+        f"You earned {reward} coins because {buyer.username} made their first purchase.",
     )
 
 

@@ -28,7 +28,7 @@ def follow_user(follower_id, target_id):
             follow_repository.add_follow(follower_id, target_id)
             follower = user_repository.get_user_by_id(follower_id)
             notification_service.create_notification(
-                target_id, "new_follower", "New follower", f"{follower.full_name} started following you."
+                target_id, "new_follower", "New follower", f"{follower.username} started following you."
             )
             db.session.commit()
         except IntegrityError:

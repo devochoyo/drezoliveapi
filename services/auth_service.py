@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 USERNAME_PATTERN = re.compile(r"^[a-z0-9_]{3,30}$")
 RESET_TOKEN_MINUTES = 30
+MINIMUM_AGE = 18
 
 
 def _clean_email(value):
@@ -36,20 +37,39 @@ def _validate_password(password):
         raise ApiError("Password is too long.", 400)
 
 
+def _require_adult(age):
+    if isinstance(age, (bool, float)):
+        raise ApiError("Select your age.", 400, "age_required")
+    try:
+        age = int(age)
+    except (TypeError, ValueError):
+        raise ApiError("Select your age.", 400, "age_required")
+    if age < MINIMUM_AGE:
+        raise ApiError("Sorry, you are not eligible to use this platform.", 403, "underage")
+    if age > 120:
+        raise ApiError("Select your age.", 400, "age_required")
+
+
 def _auth_payload(user):
     """User info plus a fresh access token and refresh token."""
     identity = str(user.id)  # JWT subjects must be strings
     return {
-        "user": {"id": user.id, "email": user.email, "username": user.username, "full_name": user.full_name},
+        "user": {"id": user.id, "email": user.email, "username": user.username},
         "access_token": create_access_token(identity=identity),
         "refresh_token": create_refresh_token(identity=identity),
     }
 
 
+def suspended_error(user):
+    """What every request of a suspended account gets. The app opens its suspension page on it."""
+    return ApiError(
+        "Your account has been suspended.", 403, "account_suspended", {"reason": user.suspension_reason}
+    )
+
+
 def register(data):
     email = _clean_email(data.get("email"))
     username = str(data.get("username") or "").strip().lower()
-    full_name = str(data.get("full_name") or "").strip()
     password = data.get("password")
     country = str(data.get("country") or "").strip().upper()
     referral_code = str(data.get("referral_code") or "").strip().upper()
@@ -58,8 +78,7 @@ def register(data):
         raise ApiError("Enter a valid email address.", 400)
     if not USERNAME_PATTERN.match(username):
         raise ApiError("Username must be 3-30 characters: letters, numbers and underscores only.", 400)
-    if not 2 <= len(full_name) <= 120:
-        raise ApiError("Full name must be between 2 and 120 characters.", 400)
+    _require_adult(data.get("age"))
     _validate_password(password)
     if country and not (len(country) == 2 and country.isalpha()):
         raise ApiError("Country must be a 2-letter country code, e.g. NG.", 400)
@@ -75,7 +94,7 @@ def register(data):
         user = user_repository.create_user(
             email,
             username,
-            full_name,
+            username,  # the platform only uses usernames; the old full_name column just mirrors it
             generate_password_hash(password),
             referral_service.generate_code(),
             referrer.id if referrer else None,
@@ -95,7 +114,7 @@ def login(email, password):
     if not user or not isinstance(password, str) or not check_password_hash(user.password_hash, password):
         raise ApiError("Invalid email or password.", 401, "invalid_credentials")
     if not user.is_active:
-        raise ApiError("This account has been disabled.", 403, "account_disabled")
+        raise suspended_error(user)
     return _auth_payload(user)
 
 

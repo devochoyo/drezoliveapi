@@ -178,3 +178,7 @@ def cancel_pending_invites(stream_id, user_id=None):
         query = query.filter_by(user_id=user_id)
     query.update({"status": "cancelled", "resolved_at": utcnow()}, synchronize_session=False)
     db.session.flush()
+
+
+def list_active_for_user(user_id):
+    return LiveParticipant.query.filter_by(user_id=user_id, status="active").all()

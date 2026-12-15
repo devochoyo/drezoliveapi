@@ -87,7 +87,7 @@ def _authenticate(auth):
     if not user:
         _refuse("user %s not found", "user_not_found: this account no longer exists", claims.get("sub"))
     if not user.is_active:
-        _refuse("user %s is deactivated", "account_disabled: this account has been disabled", user.id)
+        _refuse("user %s is suspended", "account_suspended: this account has been suspended", user.id)
     return profile_service.user_brief(user)
 
 

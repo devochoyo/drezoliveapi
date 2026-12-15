@@ -203,6 +203,11 @@ def queue_close_room(stream_id):
     _pending().append(("close", stream_id))
 
 
+def queue_disconnect_user(user_id):
+    """Close every socket of this user (their account was suspended)."""
+    _pending().append(("disconnect", user_id))
+
+
 def discard_pending():
     g.pop("pending_realtime", None)
 
@@ -217,6 +222,8 @@ def flush_pending():
                 _leave_stream_room(item[1], item[2])
             elif item[0] == "close":
                 _close_stream_room(item[1])
+            elif item[0] == "disconnect":
+                _disconnect_user(item[1])
         except Exception:
             logger.exception("Could not send a real-time event")
 
@@ -229,6 +236,13 @@ def _leave_stream_room(user_id, stream_id):
     for sid in sids:
         socketio.server.leave_room(sid, stream_room(stream_id), namespace="/")
         remove_stream(sid, stream_id)
+
+
+def _disconnect_user(user_id):
+    with _lock:
+        sids = list(_user_sids.get(user_id, ()))
+    for sid in sids:
+        socketio.server.disconnect(sid, namespace="/")
 
 
 def _close_stream_room(stream_id):

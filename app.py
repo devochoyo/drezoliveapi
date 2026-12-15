@@ -11,7 +11,8 @@ from flask import Flask, request  # noqa: E402
 from werkzeug.exceptions import HTTPException  # noqa: E402
 
 from extensions import db, jwt, migrate, socketio  # noqa: E402
-from services import realtime_service  # noqa: E402
+from repository import user_repository  # noqa: E402
+from services import auth_service, realtime_service  # noqa: E402
 from services.api_service import ApiError, error_response  # noqa: E402
 
 
@@ -147,7 +148,7 @@ def create_app():
             return error_response(
                 "Something went wrong. Please try again in a moment.", error.status_code, error.error_code
             )
-        return error_response(error.message, error.status_code, error.error_code)
+        return error_response(error.message, error.status_code, error.error_code, error.extra)
 
     @app.errorhandler(Exception)
     def handle_unexpected_error(error):
@@ -159,6 +160,17 @@ def create_app():
         db.session.rollback()
         app.logger.exception("Unexpected error")
         return error_response("Something went wrong. Please try again in a moment.", 500)
+
+    # A suspended account is stopped on every logged-in request, even with a token made earlier
+    @jwt.token_in_blocklist_loader
+    def is_account_suspended(jwt_header, jwt_payload):
+        user = user_repository.get_user_by_id(int(jwt_payload["sub"]))
+        return user is not None and not user.is_active
+
+    @jwt.revoked_token_loader
+    def handle_suspended_account(jwt_header, jwt_payload):
+        error = auth_service.suspended_error(user_repository.get_user_by_id(int(jwt_payload["sub"])))
+        return error_response(error.message, error.status_code, error.error_code, error.extra)
 
     @jwt.unauthorized_loader
     def handle_missing_token(reason):

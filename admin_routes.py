@@ -137,6 +137,32 @@ def admin_api_purchases():
     return success_response("Purchases loaded.", admin_service.list_purchases(_search_text(), page, per_page))
 
 
+@admin_bp.route("/admin/api/users/<int:user_id>/suspend", methods=["POST"])
+@admin_required
+def admin_api_suspend_user(user_id):
+    data = get_json_body()
+    return success_response("Account suspended.", admin_service.suspend_user(user_id, data.get("reason")))
+
+
+@admin_bp.route("/admin/api/users/<int:user_id>/unsuspend", methods=["POST"])
+@admin_required
+def admin_api_unsuspend_user(user_id):
+    return success_response("Account restored.", admin_service.unsuspend_user(user_id))
+
+
+@admin_bp.route("/admin/api/reports", methods=["GET"])
+@admin_required
+def admin_api_reports():
+    page, per_page = get_pagination(default_per_page=25, max_per_page=100)
+    return success_response("Reports loaded.", admin_service.list_reports(request.args.get("status"), page, per_page))
+
+
+@admin_bp.route("/admin/api/reports/<int:report_id>/dismiss", methods=["POST"])
+@admin_required
+def admin_api_dismiss_report(report_id):
+    return success_response("Report dismissed.", admin_service.dismiss_report(report_id))
+
+
 # ===========================================================================
 # Withdrawals
 # ===========================================================================

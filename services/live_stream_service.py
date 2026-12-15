@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from extensions import db
 from model.model import iso, utcnow
 from repository import follow_repository, gift_repository, live_stream_repository, participant_repository
-from services import notification_service, profile_service, realtime_service, videosdk_service, wallet_service
+from services import notification_service, overlay_service, profile_service, realtime_service, videosdk_service, wallet_service
 from services.api_service import ApiError, format_count
 from services.videosdk_service import VideoSdkError
 
@@ -24,6 +24,10 @@ INVITE_LIFETIME_SECONDS = 60  # an invitation that is not answered in this time 
 
 
 # --- Small helpers ----------------------------------------------------------
+def _overlay_dict(stream):
+    return {"text": stream.overlay_text or "", "x": stream.overlay_x, "y": stream.overlay_y}
+
+
 def _stream_dict(stream, viewer_count, is_following=None):
     host = profile_service.user_brief(stream.host)
     if is_following is not None:
@@ -38,6 +42,7 @@ def _stream_dict(stream, viewer_count, is_following=None):
         "max_participants": stream.max_participants,
         "started_at": iso(stream.started_at),
         "host": host,
+        "overlay": _overlay_dict(stream),
     }
 
 
@@ -84,7 +89,8 @@ def _session_dict(stream, user_id, role):
 
 
 def _participants_payload(stream_id):
-    diamonds = gift_repository.diamonds_by_recipient(stream_id)  # shown on each person's video tile
+    stream = live_stream_repository.get_stream(stream_id)
+    diamonds = gift_repository.diamonds_by_recipient(stream)  # shown on each person's video tile
     return [
         dict(
             profile_service.user_brief(p.user),
@@ -249,6 +255,39 @@ def end_stream(stream_id, host_id):
     _require_host(stream, host_id)
     _finish_stream(stream)
     return {"stream": _stream_dict(stream, 0)}
+
+
+def update_overlay(stream_id, host_id, data):
+    """Host only: the text box shown on top of the video. Send text (empty removes it) and/or x, y."""
+    stream = _get_stream_or_404(stream_id, lock=True)
+    _require_host(stream, host_id)
+    if stream.status == "ended":
+        raise ApiError("This live stream has already ended.", 409, "stream_ended")
+    if "text" in data:
+        stream.overlay_text = overlay_service.clean_text(data["text"]) or None
+    for axis in ("x", "y"):
+        if axis in data:
+            value = data[axis]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+                raise ApiError(f"{axis} must be a number from 0 to 1.", 400)
+            setattr(stream, f"overlay_{axis}", float(value))
+    _touch_host(stream)
+    overlay = _overlay_dict(stream)
+    realtime_service.queue_event(
+        "stream:overlay", dict(overlay, stream_id=stream.id), realtime_service.stream_room(stream.id)
+    )
+    db.session.commit()
+    return {"overlay": overlay}
+
+
+def remove_from_all_lives(user_id):
+    """Used when an account is suspended: end their own live and take them out of anyone else's."""
+    own = live_stream_repository.get_active_stream_for_host(user_id)
+    if own:
+        _finish_stream(own)
+    for participant in participant_repository.list_active_for_user(user_id):
+        if participant.stream.host_id != user_id:
+            leave_stream(participant.stream_id, user_id)
 
 
 def get_my_active_stream(host_id):
@@ -445,7 +484,7 @@ def request_to_join(stream_id, user_id):
         join_request = participant_repository.create_join_request(stream.id, user_id)
         requester = join_request.user
         notification_service.create_notification(
-            stream.host_id, "join_request", "New join request", f"{requester.full_name} wants to join your live stream."
+            stream.host_id, "join_request", "New join request", f"{requester.username} wants to join your live stream."
         )
         realtime_service.queue_event(
             "join_request:new",
@@ -628,7 +667,7 @@ def invite_viewer(stream_id, target_id, host_id):
         invite = participant_repository.create_invite(stream.id, target_id)
         host = stream.host
         notification_service.create_notification(
-            target_id, "live_invite", "Live invitation", f"{host.full_name} invited you to join their live stream."
+            target_id, "live_invite", "Live invitation", f"{host.username} invited you to join their live stream."
         )
         realtime_service.queue_event(
             "invite:new",
@@ -674,7 +713,7 @@ def reject_invite(stream_id, invite_id, user_id):
     if invite.status != "pending":
         raise ApiError("This invitation is no longer available.", 409, "invite_not_pending")
     participant_repository.set_invite_status(invite, "rejected")
-    name = invite.user.full_name
+    name = invite.user.username
     notification_service.create_notification(
         stream.host_id, "live_invite_rejected", "Invitation declined", f"{name} declined your invitation."
     )
@@ -773,6 +812,7 @@ def verify_stream_member(stream_id, user_id):
         "role": participant.role,
         "viewer_count": participant_repository.count_audience(stream.id),
         "like_count": stream.like_count,
+        "overlay": _overlay_dict(stream),
         "muted": participant.role == "guest" and realtime_service.is_muted(stream.id, user_id),
     }
     if participant.role == "host":

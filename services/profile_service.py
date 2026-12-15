@@ -16,7 +16,7 @@ from services.api_service import ApiError, format_count
 def user_brief(user):
     """The small user card shown next to streams, comments and requests."""
     avatar = user.profile.avatar_url if user.profile else None
-    return {"id": user.id, "username": user.username, "full_name": user.full_name, "avatar_url": avatar}
+    return {"id": user.id, "username": user.username, "avatar_url": avatar}
 
 
 def user_rows(users, viewer_id):
@@ -70,18 +70,12 @@ USERNAME_PATTERN = re.compile(r"^[a-z0-9_]{3,30}$")  # same rule as registration
 
 
 def update_my_profile(user_id, data):
-    """Edit profile: name, bio, picture, country, username and email.
+    """Edit profile: bio, picture, country, username and email.
     Changing the email also needs the current password. (Password: auth_service.change_password.)"""
     user = _get_user_or_404(user_id)
     fields = {}
 
     # Everything is checked first, then written, so a mistake in one field changes nothing.
-    new_full_name = None
-    if "full_name" in data:
-        new_full_name = str(data["full_name"] or "").strip()
-        if not 2 <= len(new_full_name) <= 120:
-            raise ApiError("full_name must be between 2 and 120 characters.", 400)
-
     new_username = None
     if "username" in data:
         candidate = str(data["username"] or "").strip().lower()
@@ -109,8 +103,6 @@ def update_my_profile(user_id, data):
                 raise ApiError("This email is already registered.", 409, "email_taken")
             new_email = candidate
 
-    if new_full_name is not None:
-        user_repository.update_full_name(user, new_full_name)
     if new_username is not None:
         user_repository.update_username(user, new_username)
     if new_email is not None:

@@ -78,7 +78,7 @@ def _user_filter(search):
     if not search:
         return None
     pattern = f"%{search}%"
-    conditions = [User.full_name.ilike(pattern), User.username.ilike(pattern), User.email.ilike(pattern)]
+    conditions = [User.username.ilike(pattern), User.email.ilike(pattern)]
     if search.isascii() and search.isdigit() and len(search) < 10:
         conditions.append(User.id == int(search))
     return or_(*conditions)
@@ -135,7 +135,6 @@ def _purchase_filter(search):
         return None
     pattern = f"%{search}%"
     return or_(
-        User.full_name.ilike(pattern),
         User.username.ilike(pattern),
         User.email.ilike(pattern),
         Purchase.order_id.ilike(pattern),

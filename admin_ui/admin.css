@@ -231,6 +231,8 @@ tr.clickable:hover td { background: #faf9fe; }
 .btn-danger:hover { background: #8f1d17; }
 .btn-danger-outline { color: var(--bad); border-color: #efb4af; background: #fff; }
 .btn-danger-outline:hover { background: var(--bad-bg); }
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+textarea.input { resize: vertical; min-height: 80px; }
 .btn-small { min-height: 34px; padding: 5px 12px; font-size: 13px; }
 .btn-block { width: 100%; }
 .form-error { color: var(--bad); min-height: 22px; font-size: 14px; margin-bottom: 8px; }

@@ -34,6 +34,7 @@ from services import (
     profile_service,
     purchase_service,
     referral_service,
+    report_service,
     user_service,
     wallet_service,
 )
@@ -56,7 +57,7 @@ from services.api_service import (
 @auth_bp.route("/register", methods=["POST"])
 def auth_register():
     data = get_json_body()
-    require_fields(data, ["email", "username", "full_name", "password"])
+    require_fields(data, ["email", "username", "password", "age"])
     return success_response("Account created successfully.", auth_service.register(data), 201)
 
 
@@ -288,6 +289,22 @@ def live_approve_request(stream_id, request_id):
 def live_reject_request(stream_id, request_id):
     result = live_stream_service.reject_request(stream_id, request_id, get_current_user_id())
     return success_response("Request rejected.", result)
+
+
+@live_bp.route("/streams/<int:stream_id>/overlay", methods=["PUT"])
+@jwt_required()
+def live_update_overlay(stream_id):
+    result = live_stream_service.update_overlay(stream_id, get_current_user_id(), get_json_body())
+    return success_response("Text updated.", result)
+
+
+@live_bp.route("/streams/<int:stream_id>/report", methods=["POST"])
+@jwt_required()
+def live_report(stream_id):
+    data = get_json_body()
+    require_fields(data, ["reason", "details"])
+    result = report_service.create_report(stream_id, get_current_user_id(), data["reason"], data["details"])
+    return success_response("Report sent.", result, 201)
 
 
 @live_bp.route("/streams/<int:stream_id>/heartbeat", methods=["POST"])

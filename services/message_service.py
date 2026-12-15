@@ -72,7 +72,7 @@ def send_message(sender_id, receiver_id, body):
     if not had_unread:
         sender = user_repository.get_user_by_id(sender_id)
         notification_service.create_notification(
-            receiver_id, "new_message", f"New message from {sender.full_name}", body[:PREVIEW_LENGTH]
+            receiver_id, "new_message", f"New message from {sender.username}", body[:PREVIEW_LENGTH]
         )
     db.session.commit()
     return {"message": message.to_dict(sender_id)}

@@ -102,13 +102,13 @@ In the sections below only the `data` part of each response is shown.
 
 ### POST `/auth/register`
 ```json
-{ "email": "james@example.com", "username": "james_em", "full_name": "James Emmanuel", "password": "min8chars",
+{ "email": "james@example.com", "username": "james_em", "password": "min8chars", "age": 21,
   "country": "NG", "referral_code": "K7QX4MPD" }
 ```
-`country` (optional) is a 2-letter country code and is saved on the profile. `referral_code` (optional) is another user's code, see section 12.
+`age` is required and must be 18 or more, otherwise `403 underage` (the age itself is not stored). `country` (optional) is a 2-letter country code and is saved on the profile. `referral_code` (optional) is another user's code, see section 12.
 Returns `201`:
 ```json
-{ "user": { "id": 1, "email": "james@example.com", "username": "james_em", "full_name": "James Emmanuel" },
+{ "user": { "id": 1, "email": "james@example.com", "username": "james_em" },
   "access_token": "...", "refresh_token": "..." }
 ```
 Errors: `409 email_taken` / `username_taken`, `400 invalid_referral_code` (the code was typed but nobody owns it). Username: 3-30 letters, numbers, underscores (stored lowercase).
@@ -148,19 +148,19 @@ Errors: `400 invalid_reset_token`.
 
 ### GET `/users/me`
 ```json
-{ "id": 1, "username": "james_em", "full_name": "James Emmanuel", "avatar_url": null, "email": "james@example.com",
+{ "id": 1, "username": "james_em", "avatar_url": null, "email": "james@example.com",
   "bio": null, "country": null, "followers_count": 1200, "followers_display": "1.2K",
   "following_count": 10, "created_at": "..." }
 ```
 
 ### PUT `/users/me`
-Send any of: `full_name`, `bio` (max 300), `avatar_url` (full http(s) link), `country` (2-letter code), `username` (3-30 letters/numbers/underscores, must be free: `409 username_taken`) and `email`.
+Send any of: `bio` (max 300), `avatar_url` (full http(s) link), `country` (2-letter code), `username` (3-30 letters/numbers/underscores, must be free: `409 username_taken`) and `email`.
 Changing the **email** also needs `current_password` in the same body (`400 password_required`, `403 wrong_password`, `409 email_taken`). Everything is checked before anything is saved, so a rejected field changes nothing. Returns the updated profile. To change the password use `POST /auth/change-password`.
 > The API stores an image **link**. It does not store uploaded files; upload images to your own storage (Firebase Storage, S3...) and send the URL.
 
 ### GET `/users?search=james`  (Friends screen)
 ```json
-{ "users": [ { "id": 2, "username": "amy", "full_name": "Amy", "avatar_url": null,
+{ "users": [ { "id": 2, "username": "amy", "avatar_url": null,
                "followers_count": 5, "followers_display": "5", "is_following": false } ],
   "page": 1, "per_page": 20 }
 ```
@@ -179,7 +179,7 @@ Blocking applies to the **user**, not one session: their streams disappear from 
 and you cannot message each other. Returns `{ "is_blocked": true }`.
 
 ### GET `/users/blocked`
-`{ "users": [ { "id", "username", "full_name", "avatar_url" } ] }`
+`{ "users": [ { "id", "username", "avatar_url" } ] }`
 
 ---
 
@@ -217,7 +217,7 @@ Returns `201`:
 ```json
 { "stream": { "id": 12, "title": "My stream", "status": "created", "like_count": 0, "viewer_count": 0,
               "viewer_count_display": "0", "max_participants": 9, "started_at": null,
-              "host": { "id": 1, "username": "...", "full_name": "...", "avatar_url": null } },
+              "host": { "id": 1, "username": "...": "...", "avatar_url": null } },
   "role": "host", "room_id": "abcd-efgh-ijkl", "participant_id": "1", "token": "<videosdk token>" }
 ```
 Errors: `409 stream_already_active` (a host can only have one unfinished stream), `502 videosdk_error`.
@@ -226,13 +226,13 @@ Errors: `409 stream_already_active` (a host can only have one unfinished stream)
 ```json
 { "streams": [ { "id": 12, "title": "...", "status": "live", "like_count": 3, "viewer_count": 1000,
                  "viewer_count_display": "1K", "max_participants": 9, "started_at": "...",
-                 "host": { "id": 1, "username": "...", "full_name": "...", "avatar_url": null, "is_following": false } } ],
+                 "host": { "id": 1, "username": "...": "...", "avatar_url": null, "is_following": false } } ],
   "page": 1, "per_page": 20 }
 ```
 Streams of hosts you blocked (or who blocked you) and your own stream are excluded. Truncate long names in the app (`James Em...`).
 
 ### GET `/live/streams/<id>`
-Stream info plus `participants`: `[ { "id", "username", "full_name", "avatar_url", "role": "host" | "guest" } ]` (the people on stage).
+Stream info plus `participants`: `[ { "id", "username", "avatar_url", "role": "host" | "guest" } ]` (the people on stage).
 Use each participant's `id` as `recipient_id` when sending flowers.
 
 ### POST `/live/streams/<id>/start`  ·  POST `/live/streams/<id>/end`
@@ -245,6 +245,12 @@ Errors: `409 stream_not_live`, `403 blocked`.
 ### POST `/live/streams/<id>/leave`
 Viewers/guests only (the host must end the stream). Returns `{}`.
 
+### PUT `/live/streams/<id>/overlay`   (host)
+`{ "text": "Welcome!", "x": 0.5, "y": 0.6 }` – the text box on top of the video (max 100 characters, an empty `text` removes it, phone numbers are refused with `400 phone_not_allowed`). `x` and `y` (0 to 1) are its position inside the free space of the video area. Everyone in the room gets `stream:overlay` with `{ stream_id, text, x, y }`; `GET /live/streams/<id>` and the `stream:join` answer carry `overlay` too.
+
+### POST `/live/streams/<id>/report`
+`{ "reason": "nudity" | "harassment" | "scam" | "violence" | "underage" | "other", "details": "what happened (max 500)" }` → `201`. Shown on the admin Reports page. Sending again while the first report is still new updates it.
+
 ### POST `/live/streams/<id>/like`
 Returns `{ "like_count": 4 }`. You must have joined first (`403 not_in_stream`).
 
@@ -252,7 +258,7 @@ Returns `{ "like_count": 4 }`. You must have joined first (`403 not_in_stream`).
 Returns `201`:
 ```json
 { "request": { "id": 5, "stream_id": 12, "status": "pending", "created_at": "...",
-               "user": { "id": 3, "username": "...", "full_name": "...", "avatar_url": null } } }
+               "user": { "id": 3, "username": "...": "...", "avatar_url": null } } }
 ```
 Errors: `409 request_pending`, `409 already_guest`, `409 stream_full`.
 
@@ -260,7 +266,7 @@ Errors: `409 request_pending`, `409 already_guest`, `409 stream_full`.
 `{ "requests": [ { "id": 5, "status": "pending", "user": { ... } } ] }`: the data for the right-hand request grid (photo, name, Approve).
 
 ### POST `/live/streams/<id>/requests/<request_id>/approve`  ·  `.../reject`   (host)
-Approve returns `{ "request": {...}, "guest": { "id", "full_name", ..., "role": "guest" } }`.
+Approve returns `{ "request": {...}, "guest": { "id", ..., "role": "guest" } }`.
 Errors: `409 stream_full`, `409 requester_left`, `409 request_not_pending`.
 
 ### POST `/live/streams/<id>/participants/<user_id>/remove`   (host)
@@ -324,7 +330,7 @@ Creates the conversation automatically on the first message. Max 2000 characters
 ### GET `/messages/conversations`  (Chat list, newest first)
 ```json
 { "conversations": [ { "conversation_id": 7,
-    "user": { "id": 2, "username": "amy", "full_name": "Amy", "avatar_url": null },
+    "user": { "id": 2, "username": "amy", "avatar_url": null },
     "last_message": { "id": 40, "body": "Hello!", "sender_id": 1, "status": "sent", "created_at": "..." },
     "unread_count": 0, "last_message_at": "..." } ],
   "page": 1, "per_page": 20 }
@@ -502,7 +508,7 @@ receives **5%** of the coins bought. The reward is paid by the platform: nothing
 
 ### GET `/referrals?page=1&per_page=20`  (people you referred, newest first)
 ```json
-{ "referrals": [ { "id": 9, "username": "bob", "full_name": "Bob", "avatar_url": null,
+{ "referrals": [ { "id": 9, "username": "bob": "Bob", "avatar_url": null,
                    "joined_at": "...", "coins_earned": 5, "has_purchased": true } ],
   "page": 1, "per_page": 20 }
 ```
@@ -617,7 +623,7 @@ Acknowledgement shape is the same as REST: `{ "success": true, "message": "OK", 
 ### Server → client events
 | Event | Sent to | Payload |
 |---|---|---|
-| `comment:new` | live room | `{ "stream_id", "user": {id, username, full_name, avatar_url}, "text", "created_at" }` |
+| `comment:new` | live room | `{ "stream_id", "user": {id, username, avatar_url}, "text", "created_at" }` |
 | `flower:new` | live room | `{ "gift_id", "stream_id", "quantity", "sender": {user card}, "recipient": {user card}, "recipient_diamonds", "created_at" }`: show sender photo + name + flower animation with `×quantity` |
 | `stream:viewer_count` | live room | `{ "stream_id", "viewer_count", "viewer_count_display" }` (e.g. `"1.2K"`) |
 | `stream:like_count` | live room | `{ "stream_id", "like_count" }` |
@@ -706,7 +712,7 @@ tier) use a persistent disk for `UPLOAD_FOLDER`, otherwise pictures disappear on
 ### GET `/posts/feed?page=1&per_page=10`  (Home feed)
 ```json
 { "data": { "items": [
-    { "type": "post", "post": { "id": 7, "user": {"id": 3, "username": "amy", "full_name": "Amy", "avatar_url": null, "is_following": true},
+    { "type": "post", "post": { "id": 7, "user": {"id": 3, "username": "amy", "avatar_url": null, "is_following": true},
         "caption": "Hello", "images": [{"id": 1, "url": "https://.../api/v1/posts/images/post3_ab12.jpg"}],
         "like_count": 12, "like_display": "12", "comment_count": 2, "comment_display": "2",
         "is_liked": false, "is_mine": false, "created_at": "2026-11-26T10:00:00Z" } },
@@ -753,3 +759,11 @@ Notifications: the post's author gets a `post_like` or `post_comment` notificati
 - **Dropped connections:** when a viewer's or guest's socket stays closed for 30 seconds they are marked `dropped` (not `left`). The next time their app talks to the server (heartbeat, stream details, like, request to join, flowers, `stream:join`, or `/join` again) they are put back; a guest keeps the stage spot for 2 minutes if there is still room. Someone who pressed Leave, or was removed by the host, is never put back automatically.
 - Run the database migration after updating (`flask --app app db upgrade`): it adds `live_streams.host_last_seen` and the `live_invites` table.
 - Error responses for server-side problems (5xx) and unknown routes no longer contain internal details; those are only written to the server log.
+
+
+## Updates: 18+, usernames, host share, reports and suspension
+- Only usernames exist on the platform; `full_name` is no longer sent or accepted (the database column stays and mirrors the username, so older app versions keep working).
+- Gifts sent to a **guest**: the host gets 30% (`HOST_SHARE_PERCENT` in `services/gift_service.py`), the guest 70%. Parts of a flower are carried over in `wallets.host_share_remainder`. `flower:new` now also carries `host_id` and `host_diamonds` (the host's total in this live).
+- Suspension (admin Users page or Reports page): the account's live ends, its sockets close, and every request answers `403` with `error_code: "account_suspended"` and `reason`.
+- Admin API: `GET /admin/api/reports?status=new|suspended|dismissed|all`, `POST /admin/api/reports/<id>/dismiss`, `POST /admin/api/users/<id>/suspend` (`{ "reason" }`), `POST /admin/api/users/<id>/unsuspend`. The overview also returns `new_reports`.
+- Deploy: run `flask db upgrade` (new migration `f6a2d9b3c718`).

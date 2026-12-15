@@ -28,7 +28,9 @@ from repository import (
     payout_repository,
     purchase_repository,
     referral_repository,
+    report_repository,
     transaction_repository,
+    user_repository,
     wallet_repository,
 )
 from services import (
@@ -37,6 +39,7 @@ from services import (
     live_stream_service,
     notification_service,
     payout_service,
+    realtime_service,
     wallet_service,
 )
 from services.api_service import ApiError
@@ -249,7 +252,7 @@ def _page_result(key, items, total, page, per_page):
 
 
 def _user_brief(user):
-    return {"id": user.id, "username": user.username, "full_name": user.full_name, "email": user.email}
+    return {"id": user.id, "username": user.username, "email": user.email}
 
 
 def _money(value):
@@ -260,7 +263,6 @@ def _user_row(user, wallet, profile, coins_purchased, purchase_count):
     return {
         "id": user.id,
         "username": user.username,
-        "full_name": user.full_name,
         "email": user.email,
         "country": profile.country if profile else None,
         "is_active": user.is_active,
@@ -323,6 +325,7 @@ def get_overview():
 
     return {
         "pending_withdrawals": withdrawals("pending")["count"],
+        "new_reports": report_repository.count_new(),
         "users": {
             "total": admin_repository.count_users(),
             "new_7d": admin_repository.count_users(now - timedelta(days=7)),
@@ -366,6 +369,7 @@ def get_user(user_id):
     data.update(
         {
             "bio": profile.bio if profile else None,
+            "suspension_reason": user.suspension_reason,
             "flowers_toward_next_diamond": wallet.diamond_remainder if wallet else 0,
             "referral_code": user.referral_code,
             "referred_by": user.referred_by.username if user.referred_by else None,
@@ -390,7 +394,7 @@ def credit_user_coins(user_id, coins):
     if not user:
         raise ApiError("User not found.", 404)
     if not user[0].is_active:
-        raise ApiError("This account is disabled, so it cannot be credited.", 409, "account_disabled")
+        raise ApiError("This account is suspended, so it cannot be credited.", 409, "account_suspended")
 
     wallet = wallet_service.lock_wallets([user_id])[user_id]  # locks the balance while we change it
     reference = wallet_service.new_reference("admin_credit")
@@ -403,6 +407,81 @@ def credit_user_coins(user_id, coins):
     result = get_user(user_id)
     result["credited"] = amount
     return result
+
+
+# ===========================================================================
+# Suspension
+# ===========================================================================
+def suspend_user(user_id, reason):
+    """Blocks the account at once: ends their live, takes them off other lives and logs their phones out."""
+    reason = str(reason or "").strip()
+    if len(reason) > 255:
+        raise ApiError("The reason can be at most 255 characters.", 400)
+    user = user_repository.get_user_by_id(user_id)
+    if not user:
+        raise ApiError("User not found.", 404)
+    if not user.is_active:
+        raise ApiError("This account is already suspended.", 409, "same_status")
+
+    user.is_active = False
+    user.suspension_reason = reason or None
+    report_repository.resolve_open_reports(user_id, "suspended", utcnow())
+    db.session.commit()
+
+    live_stream_service.remove_from_all_lives(user_id)
+    realtime_service.queue_disconnect_user(user_id)
+    return get_user(user_id)
+
+
+def unsuspend_user(user_id):
+    user = user_repository.get_user_by_id(user_id)
+    if not user:
+        raise ApiError("User not found.", 404)
+    user.is_active = True
+    user.suspension_reason = None
+    db.session.commit()
+    return get_user(user_id)
+
+
+# ===========================================================================
+# Live stream reports
+# ===========================================================================
+def _report_dict(report):
+    return {
+        "id": report.id,
+        "stream_id": report.stream_id,
+        "stream_status": report.stream.status,
+        "reason": report.reason,
+        "details": report.details,
+        "status": report.status,
+        "created_at": iso(report.created_at),
+        "reporter": _user_brief(report.reporter),
+        "host": dict(_user_brief(report.host), is_active=report.host.is_active),
+    }
+
+
+def list_reports(status, page, per_page):
+    status = str(status or "").strip().lower()
+    if status in ("", "all"):
+        status = None
+    elif status not in ("new", "suspended", "dismissed"):
+        raise ApiError("Invalid status filter.", 400)
+    rows, total = report_repository.list_reports(status, per_page, (page - 1) * per_page)
+    result = _page_result("reports", [_report_dict(row) for row in rows], total, page, per_page)
+    result["new_count"] = report_repository.count_new()
+    return result
+
+
+def dismiss_report(report_id):
+    report = report_repository.get_report(report_id, lock=True)
+    if not report:
+        raise ApiError("Report not found.", 404)
+    if report.status != "new":
+        raise ApiError("This report has already been handled.", 409, "same_status")
+    report.status = "dismissed"
+    report.resolved_at = utcnow()
+    db.session.commit()
+    return {"report_id": report.id, "status": report.status}
 
 
 # ===========================================================================

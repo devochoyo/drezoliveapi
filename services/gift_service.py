@@ -13,6 +13,7 @@ from services.api_service import ApiError
 
 MAX_FLOWERS_PER_GIFT = 1000  # most flowers (quantity x item price) one tap may cost
 DEFAULT_ITEM = "flower"
+HOST_SHARE_PERCENT = 30  # of every gift a GUEST receives; the guest keeps the other 70%
 
 
 def list_items():
@@ -67,8 +68,10 @@ def send_flowers(sender_id, stream_id, recipient_id, quantity, request_id=None, 
     if follow_repository.is_blocked_either_way(sender_id, recipient_id):
         raise ApiError("You cannot send flowers to this user.", 403, "blocked")
 
-    # Lock both wallets, then re-check for a duplicate (a parallel retry may have just finished)
-    wallets = wallet_service.lock_wallets([sender_id, recipient_id])
+    # Lock the wallets, then re-check for a duplicate (a parallel retry may have just finished)
+    shares_with_host = recipient.role == "guest" and recipient_id != stream.host_id
+    wallet_ids = [sender_id, recipient_id] + ([stream.host_id] if shares_with_host else [])
+    wallets = wallet_service.lock_wallets(wallet_ids)
     sender_wallet, recipient_wallet = wallets[sender_id], wallets[recipient_id]
     if request_id:
         existing = gift_repository.get_gift_by_request(sender_id, request_id)
@@ -78,12 +81,25 @@ def send_flowers(sender_id, stream_id, recipient_id, quantity, request_id=None, 
     reference = wallet_service.new_reference("gift")
     what = f"{quantity} flowers" if code == DEFAULT_ITEM and unit_cost == 1 else f"{quantity} x {item.name}"
     flower_service.spend_flowers(sender_wallet, total_cost, "flower_sent", reference, f"Sent {what}")
-    diamonds = diamond_service.earn_diamonds_from_flowers(recipient_wallet, total_cost, reference)
+    host_flowers, host_diamonds = 0, 0
+    if shares_with_host:
+        host_wallet = wallets[stream.host_id]
+        # Parts of a flower are carried over, so small gifts add up to exactly 30%
+        hundredths = host_wallet.host_share_remainder + total_cost * HOST_SHARE_PERCENT
+        host_flowers = hundredths // 100
+        host_wallet.host_share_remainder = hundredths % 100
+        if host_flowers:
+            host_diamonds = diamond_service.earn_diamonds_from_flowers(host_wallet, host_flowers, reference)
+    diamonds = 0
+    if total_cost > host_flowers:
+        diamonds = diamond_service.earn_diamonds_from_flowers(recipient_wallet, total_cost - host_flowers, reference)
     gift = gift_repository.create_gift(
-        stream_id, sender_id, recipient_id, quantity, diamonds, request_id, item_code=code, unit_cost=unit_cost
+        stream_id, sender_id, recipient_id, quantity, diamonds, request_id, item_code=code, unit_cost=unit_cost,
+        host_flowers=host_flowers, host_diamonds=host_diamonds,
     )
-    # The recipient's total for this live (shown on their video tile, like the coins on TikTok)
-    recipient_diamonds = gift_repository.diamonds_for_recipient(stream_id, recipient_id)
+    # Totals for this live (shown on the video tiles, like the coins on TikTok)
+    recipient_diamonds = gift_repository.diamonds_for_recipient(stream, recipient_id)
+    host_total = gift_repository.diamonds_for_recipient(stream, stream.host_id)
     # Everyone in the live room sees the flower animation (sent after the request succeeds)
     realtime_service.queue_event(
         "flower:new",
@@ -97,6 +113,8 @@ def send_flowers(sender_id, stream_id, recipient_id, quantity, request_id=None, 
             "sender": profile_service.user_brief(sender.user),
             "recipient": profile_service.user_brief(recipient.user),
             "recipient_diamonds": recipient_diamonds,
+            "host_id": stream.host_id,
+            "host_diamonds": host_total,
             "created_at": iso(gift.created_at),
         },
         realtime_service.stream_room(stream_id),

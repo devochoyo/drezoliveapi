@@ -8,11 +8,12 @@ from flask_jwt_extended import get_jwt_identity
 class ApiError(Exception):
     """Raise this anywhere in a service. app.py turns it into a JSON error response."""
 
-    def __init__(self, message, status_code=400, error_code=None):
+    def __init__(self, message, status_code=400, error_code=None, extra=None):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.error_code = error_code
+        self.extra = extra  # extra fields for the error answer, e.g. {"reason": ...}
 
 
 def success_response(message="Success.", data=None, status_code=200):
@@ -20,10 +21,12 @@ def success_response(message="Success.", data=None, status_code=200):
     return jsonify(body), status_code
 
 
-def error_response(message, status_code=400, error_code=None):
+def error_response(message, status_code=400, error_code=None, extra=None):
     body = {"success": False, "message": message}
     if error_code:
         body["error_code"] = error_code
+    if extra:
+        body.update(extra)
     return jsonify(body), status_code
 
 
