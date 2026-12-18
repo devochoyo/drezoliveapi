@@ -11,7 +11,7 @@ from functools import wraps
 from flask import redirect, request, send_from_directory
 
 from blueprint import admin_bp
-from services import admin_service
+from services import admin_service, app_config_service
 from services.api_service import ApiError, get_json_body, get_pagination, success_response
 
 UI_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "admin_ui")
@@ -232,6 +232,30 @@ def admin_api_gift_items():
 @admin_required
 def admin_api_update_gift_item(item_id):
     return success_response("Gift item updated.", admin_service.update_gift_item(item_id, get_json_body()))
+
+
+@admin_bp.route("/admin/api/app-update", methods=["GET"])
+@admin_required
+def admin_api_get_app_update():
+    return success_response("App update loaded.", app_config_service.admin_get_update())
+
+
+@admin_bp.route("/admin/api/app-update", methods=["PUT"])
+@admin_required
+def admin_api_update_app_update():
+    return success_response("App update saved.", app_config_service.admin_update_update(get_json_body()))
+
+
+@admin_bp.route("/admin/api/layouts", methods=["GET"])
+@admin_required
+def admin_api_get_layouts():
+    return success_response("Layouts loaded.", app_config_service.admin_get_layouts())
+
+
+@admin_bp.route("/admin/api/layouts", methods=["PUT"])
+@admin_required
+def admin_api_update_layouts():
+    return success_response("Layouts saved.", app_config_service.admin_update_layouts(get_json_body()))
 
 
 @admin_bp.route("/admin/api/coin-packages", methods=["GET"])

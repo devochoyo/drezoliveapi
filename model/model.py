@@ -136,6 +136,8 @@ class LiveStream(db.Model):
     overlay_text = db.Column(db.String(100))
     overlay_x = db.Column(db.Float, nullable=False, default=0.5, server_default="0.5")
     overlay_y = db.Column(db.Float, nullable=False, default=0.6, server_default="0.6")
+    # The guest the host moved into the big picture (empty = the host is in it)
+    featured_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
 
     __table_args__ = (
         db.Index("ix_live_streams_status_started", "status", "started_at"),
@@ -148,7 +150,7 @@ class LiveStream(db.Model):
         ),
     )
 
-    host = db.relationship("User", backref="live_streams")
+    host = db.relationship("User", foreign_keys=[host_id], backref="live_streams")
 
 
 class LiveParticipant(db.Model):
@@ -432,17 +434,19 @@ class Purchase(db.Model):
 # The gifts people can send during a live stream. "flower" is the original one; the others are
 # drawings in the app (the code matches the picture). Admins change the price, name and order.
 DEFAULT_GIFT_ITEMS = [
-    # (code, name, flower_cost, sort_order)
-    ("flower", "Flower", 1, 0),
-    ("golden_crown", "Golden Crown", 1, 1),
-    ("love_rocket", "Love Rocket", 1, 2),
-    ("diamond_ring", "Diamond Ring", 1, 3),
+    # (code, name, coin_cost, sort_order)
+    ("flower", "Flower", 2, 0),
+    ("golden_crown", "Golden Crown", 10, 1),
+    ("love_rocket", "Love Rocket", 20, 2),
+    ("diamond_ring", "Diamond Ring", 40, 3),
 ]
 
 
 class GiftItem(db.Model):
-    """One kind of gift. Sending 1 item costs flower_cost flowers from the sender's flower balance
-    (flowers are bought with coins), and the receiver earns diamonds from the flowers spent."""
+    """One kind of gift. The admin sets its price in coins (coin_cost). A gift is paid from the sender's
+    stock of that gift first (see GiftStock; flowers live in wallets.flowers) and the rest in coins.
+    The receiver earns diamonds from the coin value of the gift. flower_cost is the old price and is
+    no longer used."""
 
     __tablename__ = "gift_items"
 
@@ -450,13 +454,33 @@ class GiftItem(db.Model):
     code = db.Column(db.String(30), unique=True, nullable=False)
     name = db.Column(db.String(40), nullable=False)
     flower_cost = db.Column(db.Integer, nullable=False, default=1)
+    coin_cost = db.Column(db.Integer, nullable=False, default=2, server_default="2")
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     sort_order = db.Column(db.Integer, nullable=False, default=0)
 
-    __table_args__ = (db.CheckConstraint("flower_cost >= 1", name="ck_gift_item_cost_positive"),)
+    __table_args__ = (
+        db.CheckConstraint("flower_cost >= 1", name="ck_gift_item_cost_positive"),
+        db.CheckConstraint("coin_cost >= 1", name="ck_gift_item_coin_cost_positive"),
+    )
 
     def to_dict(self):
-        return {"id": self.id, "code": self.code, "name": self.name, "flower_cost": self.flower_cost}
+        return {"id": self.id, "code": self.code, "name": self.name, "coin_cost": self.coin_cost}
+
+
+class GiftStock(db.Model):
+    """Gifts a user bought and still owns (everything except flowers, which are in wallets.flowers)."""
+
+    __tablename__ = "gift_stock"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    item_code = db.Column(db.String(30), nullable=False)
+    quantity = db.Column(db.BigInteger, nullable=False, default=0, server_default="0")
+
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "item_code", name="uq_gift_stock_user_item"),
+        db.CheckConstraint("quantity >= 0", name="ck_gift_stock_non_negative"),
+    )
 
 
 class Gift(db.Model):
@@ -475,6 +499,9 @@ class Gift(db.Model):
     # The host's share of a gift sent to a GUEST (both 0 for gifts sent to the host)
     host_flowers = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     host_diamonds = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    # Price of one item in coins when it was sent, and the host's 30% share in coins
+    unit_coins = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    host_coins = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     request_id = db.Column(db.String(64))  # client-made id that prevents double processing
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
@@ -495,7 +522,7 @@ class Gift(db.Model):
             "recipient_id": self.recipient_id,
             "quantity": self.quantity,
             "item": self.item_code,
-            "flowers_spent": self.quantity * self.unit_cost,
+            "coins_value": self.quantity * self.unit_coins,
             "diamonds_earned": self.diamonds_earned,
             "created_at": iso(self.created_at),
         }
@@ -659,6 +686,8 @@ class LiveReport(db.Model):
     stream_id = db.Column(db.Integer, db.ForeignKey("live_streams.id", ondelete="CASCADE"), nullable=False, index=True)
     reporter_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     host_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Set when the host reports a viewer or guest; empty when the live itself (the host) is reported
+    reported_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"))
     reason = db.Column(db.String(30), nullable=False)
     details = db.Column(db.String(500), nullable=False)
     status = db.Column(db.String(12), nullable=False, default="new")  # new | suspended | dismissed
@@ -670,3 +699,4 @@ class LiveReport(db.Model):
     stream = db.relationship("LiveStream")
     reporter = db.relationship("User", foreign_keys=[reporter_id])
     host = db.relationship("User", foreign_keys=[host_id])
+    reported_user = db.relationship("User", foreign_keys=[reported_user_id])

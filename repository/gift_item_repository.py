@@ -11,7 +11,7 @@ def ensure_defaults():
         return
     try:
         for code, name, cost, order in DEFAULT_GIFT_ITEMS:
-            db.session.add(GiftItem(code=code, name=name, flower_cost=cost, sort_order=order, is_active=True))
+            db.session.add(GiftItem(code=code, name=name, coin_cost=cost, sort_order=order, is_active=True))
         db.session.commit()
     except IntegrityError:
         db.session.rollback()  # another request added them at the same moment

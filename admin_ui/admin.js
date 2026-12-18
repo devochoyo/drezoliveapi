@@ -56,7 +56,9 @@
     check: ["M20 6L9 17l-5-5"],
     x: ["M18 6L6 18", "M6 6l12 12"],
     search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.3-4.3"],
-    reports: ["M4 22V4", "M4 4h13l-2 4 2 4H4"]
+    reports: ["M4 22V4", "M4 4h13l-2 4 2 4H4"],
+    update: ["M12 19V5", "M5 12l7-7 7 7"],
+    layouts: ["M3 3h18v18H3z", "M12 3v18", "M12 12h9"]
   };
 
   function icon(name, size) {
@@ -511,7 +513,7 @@
         h("div", { class: "strip" },
           statCell("Coins", u.coins),
           statCell("Flowers", u.flowers),
-          statCell("Diamonds", u.diamonds, num(u.flowers_toward_next_diamond) + " flowers toward the next one"),
+          statCell("Diamonds", u.diamonds, num(u.coins_toward_next_diamond) + " coins toward the next one"),
           statCell("Coins purchased", u.coins_purchased, num(u.purchase_count) + (u.purchase_count === 1 ? " purchase" : " purchases"))),
         h("section", { class: "panel" },
           h("div", { class: "panel-head" }, h("h2", { text: "Profile" })),
@@ -1020,32 +1022,27 @@
   }
 
   // ===========================================================================
-  // Gift items: the admin sets the price of each gift (in flowers)
+  // Gift items: the admin sets the price of each gift (in coins)
   // ===========================================================================
   function viewGiftItems() {
     var root = h("div");
     var body = h("div");
-    root.append(pageHead("Gift items", "The gifts people send during a live. Each one has its own price."), body);
+    root.append(pageHead("Gift items", "The gifts people send during a live. Each one has its own price in coins."), body);
 
     run(body, async function () {
       var d = await api("GET", "/gift-items");
 
       var rows = d.items.map(function (item) {
         var name = h("input", { class: "input", type: "text", maxlength: "40", value: item.name, "aria-label": "Name of " + item.code });
-        var cost = h("input", { class: "input narrow", type: "text", inputmode: "numeric", value: String(item.flower_cost), "aria-label": "Price in flowers of " + item.name });
-        var coins = h("span", { class: "muted", text: "= " + (item.flower_cost * d.coins_per_flower) + " coins" });
-        cost.addEventListener("input", function () {
-          var n = parseInt(cost.value, 10);
-          coins.textContent = isNaN(n) ? "" : "= " + (n * d.coins_per_flower) + " coins";
-        });
+        var cost = h("input", { class: "input narrow", type: "text", inputmode: "numeric", value: String(item.coin_cost), "aria-label": "Price in coins of " + item.name });
         var order = h("input", { class: "input narrow", type: "text", inputmode: "numeric", value: String(item.sort_order), "aria-label": "Order of " + item.name });
-        var active = h("input", { type: "checkbox", checked: item.is_active, "aria-label": item.name + " is active" });
+        var active = h("input", { type: "checkbox", checked: item.is_active, "aria-label": item.name + " is shown in the app" });
         var save = h("button", {
           class: "btn btn-small btn-primary", type: "button", text: "Save",
           onclick: async function () {
             save.disabled = true;
             try {
-              await api("PUT", "/gift-items/" + item.id, { name: name.value.trim(), flower_cost: cost.value.trim(), sort_order: order.value.trim(), is_active: active.checked });
+              await api("PUT", "/gift-items/" + item.id, { name: name.value.trim(), coin_cost: cost.value.trim(), sort_order: order.value.trim(), is_active: active.checked });
               toast(item.name + " saved.");
               navigate();
             } catch (error) {
@@ -1054,20 +1051,221 @@
             }
           }
         });
-        return { item: item, name: name, cost: cost, coins: coins, order: order, active: active, save: save };
+        return { item: item, name: name, cost: cost, order: order, active: active, save: save };
       });
 
       return h("div", null,
-        h("p", { class: "panel-note", text: "Sending one item costs the price below in flowers. Users buy flowers with coins (" + d.coins_per_flower + " coins = 1 flower, changed under Prices and settings), so raising a price also raises what the item costs in coins. Items that are not active disappear from the app's gift list. The picture of each item is built into the app." }),
+        h("p", { class: "panel-note", text: "Set each gift's price in coins. People pay it with coins (or with diamonds at the rate under Prices and settings: 1 diamond = " + d.diamond_to_coins + " coins right now), or send gifts they already own. The person who receives a gift earns diamonds from its coin value. Gifts that are not shown disappear from the app. The picture of each gift is built into the app." }),
         table([
           { label: "Item", render: function (r) { return h("span", { class: "mono", text: r.item.code }); } },
           { label: "Name", render: function (r) { return r.name; } },
-          { label: "Price (flowers)", render: function (r) { return r.cost; } },
-          { label: "Worth", render: function (r) { return r.coins; } },
+          { label: "Price (coins)", render: function (r) { return r.cost; } },
           { label: "Display order", render: function (r) { return r.order; } },
-          { label: "Active", render: function (r) { return r.active; } },
+          { label: "Shown in app", render: function (r) { return r.active; } },
           { label: "", render: function (r) { return r.save; } }
         ], rows));
+    });
+    return root;
+  }
+
+  // ===========================================================================
+  // App update: the "new version available" prompt
+  // ===========================================================================
+  // Asks for the Play Store link and the newest version number. Resolves with {url, version} or null.
+  function updateDialog(current) {
+    return new Promise(function (resolve) {
+      var previous = document.activeElement;
+      var url = h("input", { class: "input", type: "url", id: "updUrl", placeholder: "https://play.google.com/store/apps/details?id=...", value: current.url || "" });
+      var version = h("input", { class: "input", type: "text", id: "updVersion", inputmode: "numeric", placeholder: "e.g. 12", value: current.version ? String(current.version) : "" });
+      var errorBox = h("div", { class: "modal-error", hidden: true, role: "alert" });
+      var cancel = h("button", { class: "btn", type: "button", text: "Cancel" });
+      var ok = h("button", { class: "btn btn-primary", type: "button", text: "Turn on" });
+      var overlay = h("div", { class: "modal-overlay" },
+        h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Turn on the update prompt" },
+          h("h2", { text: "Turn on the update prompt" }),
+          h("p", { text: "Paste the Play Store link of the app. People open it with the Update button." }),
+          errorBox,
+          h("div", { class: "field" }, h("label", { for: "updUrl", text: "Play Store link" }), url),
+          h("div", { class: "field" }, h("label", { for: "updVersion", text: "Newest version number (build number)" }), version,
+            h("div", { class: "hint", text: "The number after the + in the app version, for example 12 for 1.0.3+12. People already on this number or higher never see the prompt." })),
+          h("div", { class: "modal-actions" }, cancel, ok)));
+      var busy = false;
+      function close(result) {
+        document.removeEventListener("keydown", onKey);
+        overlay.remove();
+        if (previous && previous.focus) previous.focus();
+        resolve(result);
+      }
+      function onKey(event) { if (event.key === "Escape" && !busy) close(null); }
+      cancel.addEventListener("click", function () { if (!busy) close(null); });
+      ok.addEventListener("click", async function () {
+        if (busy) return;
+        busy = true; ok.disabled = true; errorBox.hidden = true;
+        try {
+          var n = parseInt(version.value.trim(), 10);
+          var d = await api("PUT", "/app-update", { url: url.value.trim(), version: isNaN(n) ? 0 : n, enabled: true });
+          close(d);
+        } catch (error) {
+          errorBox.textContent = error.message; errorBox.hidden = false;
+          busy = false; ok.disabled = false;
+        }
+      });
+      document.addEventListener("keydown", onKey);
+      document.body.appendChild(overlay);
+      url.focus();
+    });
+  }
+
+  function viewAppUpdate() {
+    var root = h("div");
+    var body = h("div");
+    root.append(pageHead("App update", "Show people a \"new version available\" prompt. It appears when they open the app and while they use it."), body);
+
+    run(body, async function () {
+      var d = await api("GET", "/app-update");
+      var toggle = h("input", { type: "checkbox", id: "updEnabled", checked: d.enabled, "aria-label": "Show the update prompt" });
+      var url = h("input", { class: "input", type: "url", id: "updPageUrl", value: d.url, placeholder: "https://play.google.com/store/apps/details?id=..." });
+      var version = h("input", { class: "input narrow", type: "text", id: "updPageVersion", inputmode: "numeric", value: d.version ? String(d.version) : "" });
+      var save = h("button", { class: "btn btn-primary", type: "button", text: "Save" });
+
+      toggle.addEventListener("change", async function () {
+        toggle.disabled = true;
+        try {
+          if (toggle.checked) {
+            var saved = await updateDialog({ url: url.value.trim() || d.url, version: parseInt(version.value, 10) || d.version });
+            if (!saved) { toggle.checked = false; toggle.disabled = false; return; }
+            toast("The update prompt is on.");
+          } else {
+            await api("PUT", "/app-update", { enabled: false });
+            toast("The update prompt is off.");
+          }
+          navigate();
+        } catch (error) {
+          toast(error.message, true);
+          toggle.checked = !toggle.checked;
+          toggle.disabled = false;
+        }
+      });
+      save.addEventListener("click", async function () {
+        save.disabled = true;
+        try {
+          var n = parseInt(version.value.trim(), 10);
+          await api("PUT", "/app-update", { url: url.value.trim(), version: isNaN(n) ? 0 : n });
+          toast("Saved.");
+          navigate();
+        } catch (error) {
+          toast(error.message, true);
+          save.disabled = false;
+        }
+      });
+
+      return h("section", { class: "panel" },
+        h("div", { class: "panel-head" }, h("h2", { text: "Update prompt" }), h("label", { class: "inline-check", for: "updEnabled" }, toggle, h("span", { text: d.enabled ? "On" : "Off" }))),
+        h("p", { class: "panel-note", text: "When it is on, everyone using an older version sees \"New version available\" with an Update button (opens the link below) and a Skip button (it comes back the next time the app opens). Once someone installs the newest version, they never see it again." }),
+        h("div", { class: "form-grid" },
+          h("div", { class: "field" }, h("label", { for: "updPageUrl", text: "Play Store link" }), url),
+          h("div", { class: "field" }, h("label", { for: "updPageVersion", text: "Newest version number" }), version,
+            h("div", { class: "hint", text: "The build number after the + in the app version (1.0.3+12 is 12)." }))),
+        h("div", { class: "form-actions" }, save));
+    });
+    return root;
+  }
+
+  // ===========================================================================
+  // Layouts: how the pictures are arranged on a live, for each number of people
+  // ===========================================================================
+  var LAYOUT_NAMES = {
+    side: "Side by side", pip: "Picture in picture", column: "Host + guests stacked", top: "Host on top",
+    equal: "Equal grid", host_grid: "Host + grid (empty spaces stay)"
+  };
+
+  // The same rules as the app (lib/widget/common_widgets.dart, LiveStageGrid). Boxes are fractions of the frame.
+  function layoutBoxes(count, mode) {
+    var g = 0.02, full = { x: 0, y: 0, w: 1, h: 1 }, boxes = [], blanks = [], i;
+    if (count === 2) {
+      if (mode === "pip") return { boxes: [full, { x: 0.64, y: 0.66, w: 0.33, h: 0.28 }], blanks: [] };
+      return { boxes: [{ x: 0, y: 0, w: 0.49, h: 1 }, { x: 0.51, y: 0, w: 0.49, h: 1 }], blanks: [] };
+    }
+    if (mode === "equal") {
+      var cols = count <= 4 ? 2 : 3, rows = Math.ceil(count / cols);
+      var w = (1 - (cols - 1) * g) / cols, hh = (1 - (rows - 1) * g) / rows;
+      for (i = 0; i < count; i++) boxes.push({ x: (i % cols) * (w + g), y: Math.floor(i / cols) * (hh + g), w: w, h: hh });
+      return { boxes: boxes, blanks: [] };
+    }
+    if (mode === "top") {
+      var k = count - 1, kw = (1 - (k - 1) * g) / k;
+      boxes.push({ x: 0, y: 0, w: 1, h: 0.58 });
+      for (i = 0; i < k; i++) boxes.push({ x: i * (kw + g), y: 0.6, w: kw, h: 0.4 });
+      return { boxes: boxes, blanks: [] };
+    }
+    var hw = (1 - g) / 2, gx = hw + g, gw = 1 - gx;
+    boxes.push({ x: 0, y: 0, w: hw, h: 1 });
+    if (count === 3) {
+      boxes.push({ x: gx, y: 0, w: gw, h: 0.49 }, { x: gx, y: 0.51, w: gw, h: 0.49 });
+      return { boxes: boxes, blanks: [] };
+    }
+    var cw = (gw - g) / 2, rh = (1 - 3 * g) / 4;
+    for (i = 0; i < 8; i++) {
+      var slot = { x: gx + (i % 2) * (cw + g), y: Math.floor(i / 2) * (rh + g), w: cw, h: rh };
+      if (i < count - 1) boxes.push(slot); else blanks.push(slot);
+    }
+    return { boxes: boxes, blanks: blanks };
+  }
+
+  function layoutPreview(count, mode) {
+    var d = layoutBoxes(count, mode);
+    var frame = h("div", { class: "lay-frame" });
+    function place(b, cls) {
+      var el = h("div", { class: cls });
+      el.style.left = (b.x * 100) + "%"; el.style.top = (b.y * 100) + "%";
+      el.style.width = (b.w * 100) + "%"; el.style.height = (b.h * 100) + "%";
+      frame.appendChild(el);
+    }
+    d.boxes.forEach(function (b, i) { place(b, "lay-box" + (i === 0 ? " host" : "")); });
+    d.blanks.forEach(function (b) { place(b, "lay-box blank"); });
+    return frame;
+  }
+
+  function viewLayouts() {
+    var root = h("div");
+    var body = h("div");
+    root.append(pageHead("Layouts", "Choose how the pictures are arranged on a live, for each number of people. The host always has the big picture and everything stays inside the frame. Applies to every live at once."), body);
+
+    run(body, async function () {
+      var d = await api("GET", "/layouts");
+      var chosen = Object.assign({}, d.layouts);
+      var cards = [];
+
+      Object.keys(d.choices).sort(function (a, b) { return a - b; }).forEach(function (count) {
+        var options = h("div", { class: "lay-options" });
+        function draw() {
+          options.replaceChildren.apply(options, d.choices[count].map(function (mode) {
+            return h("button", {
+              class: "lay-option" + (chosen[count] === mode ? " selected" : ""), type: "button",
+              "aria-pressed": chosen[count] === mode ? "true" : "false",
+              onclick: function () { chosen[count] = mode; draw(); }
+            }, layoutPreview(Number(count), mode), h("span", { text: LAYOUT_NAMES[mode] || mode }));
+          }));
+        }
+        draw();
+        cards.push(h("section", { class: "panel lay-card" }, h("h2", { text: count + " people on stage" }), options));
+      });
+
+      var save = h("button", {
+        class: "btn btn-primary", type: "button", text: "Save layouts",
+        onclick: async function () {
+          save.disabled = true;
+          try {
+            await api("PUT", "/layouts", { layouts: chosen });
+            toast("Layouts saved.");
+          } catch (error) {
+            toast(error.message, true);
+          }
+          save.disabled = false;
+        }
+      });
+      return h("div", null, h("div", { class: "lay-grid" }, cards), h("div", { class: "form-actions" }, save),
+        h("p", { class: "panel-note", text: "With \"Host + grid\", free spaces stay empty until more people join. Phones pick up a change the next time they open a live." }));
     });
     return root;
   }
@@ -1196,7 +1394,7 @@
     var root = h("div");
     var segments = h("div", { class: "segments", role: "tablist" });
     var body = h("div");
-    root.append(pageHead("Reports", "Live streams reported by users. Suspending logs the user out and ends their live.",
+    root.append(pageHead("Reports", "Lives reported by viewers, and people reported by their host. Suspending logs the person out and ends their live.",
       h("button", { class: "btn", type: "button", text: "Refresh", onclick: function () { load(); } })), segments, body);
 
     function drawSegments() {
@@ -1212,8 +1410,8 @@
     function actions(r) {
       var cells = [];
       var done = function () { load(true); };
-      if (r.status === "new" && r.host.is_active) cells.push(suspendButton(Object.assign({}, r.host), done));
-      if (!r.host.is_active) cells.push(suspendButton(r.host, done));
+      if (r.status === "new" && r.target.is_active) cells.push(suspendButton(Object.assign({}, r.target), done));
+      if (!r.target.is_active) cells.push(suspendButton(r.target, done));
       if (r.status === "new" && r.stream_status !== "ended") {
         cells.push(h("button", {
           class: "btn btn-small", type: "button", text: "End live",
@@ -1239,7 +1437,7 @@
           }
         }));
       }
-      cells.push(h("a", { class: "btn btn-small", href: "#users/" + r.host.id, text: "View user" }));
+      cells.push(h("a", { class: "btn btn-small", href: "#users/" + r.target.id, text: "View user" }));
       return h("div", { class: "row-actions" }, cells);
     }
 
@@ -1253,7 +1451,7 @@
         }
         return h("div", null,
           table([
-            { label: "Reported host", render: function (r) { return userCell(r.host); } },
+            { label: "Reported person", render: function (r) { return h("div", null, userCell(r.target), h("div", { class: "cell-sub", text: r.about_host ? "The host (live reported by a viewer)" : "A viewer or guest (reported by the host)" })); } },
             { label: "From", render: function (r) { return "@" + r.reporter.username; } },
             {
               label: "Reason", render: function (r) {
@@ -1286,7 +1484,9 @@
     { group: "Configuration" },
     { key: "settings", label: "Prices and settings", icon: "settings" },
     { key: "packages", label: "Coin packages", icon: "packages" },
-    { key: "gifts", label: "Gift items", icon: "packages" }
+    { key: "gifts", label: "Gift items", icon: "packages" },
+    { key: "layouts", label: "Layouts", icon: "layouts" },
+    { key: "update", label: "App update", icon: "update" }
   ];
 
   var ROUTES = {
@@ -1299,7 +1499,9 @@
     reports: function () { return viewReports(); },
     settings: function () { return viewSettings(); },
     packages: function () { return viewPackages(); },
-    gifts: function () { return viewGiftItems(); }
+    gifts: function () { return viewGiftItems(); },
+    layouts: function () { return viewLayouts(); },
+    update: function () { return viewAppUpdate(); }
   };
 
   function buildNav() {

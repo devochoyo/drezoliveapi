@@ -5,12 +5,17 @@ from model.model import AppSetting, Wallet
 # Used whenever the app_settings table has no row for the setting.
 # An administrator can override any of these by inserting/updating a row in app_settings.
 DEFAULT_SETTINGS = {
-    "coins_per_flower": "2",
-    "flowers_per_diamond": "2",
-    "diamonds_per_flower": "1",
+    "coins_per_diamond_earned": "4",  # coins of gifts a person must receive to earn 1 diamond
+    "diamond_to_coins": "4",  # coins 1 diamond buys (never above coins_per_diamond_earned)
     "usd_per_diamond": "0.20",
     "max_participants": "9",
     "referral_percent": "5",  # % of a referred person's first coin purchase paid to their referrer
+    # "New version available" prompt (admin: App update page). update_version is the newest app build number.
+    "update_enabled": "0",
+    "update_url": "",
+    "update_version": "0",
+    # Live screen arrangement per number of people on stage (admin: Layouts page), as JSON {"2": "side", ...}
+    "stage_layouts": "",
 }
 
 

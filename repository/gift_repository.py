@@ -6,16 +6,16 @@ from model.model import Gift
 
 
 def create_gift(stream_id, sender_id, recipient_id, quantity, diamonds_earned, request_id,
-                item_code="flower", unit_cost=1, host_flowers=0, host_diamonds=0):
+                item_code="flower", unit_coins=0, host_coins=0, host_diamonds=0):
     gift = Gift(
         stream_id=stream_id,
         sender_id=sender_id,
         recipient_id=recipient_id,
         quantity=quantity,
         item_code=item_code,
-        unit_cost=unit_cost,
+        unit_coins=unit_coins,
         diamonds_earned=diamonds_earned,
-        host_flowers=host_flowers,
+        host_coins=host_coins,
         host_diamonds=host_diamonds,
         request_id=request_id,
     )

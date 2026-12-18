@@ -12,7 +12,15 @@ from sqlalchemy.exc import IntegrityError
 from extensions import db
 from model.model import iso, utcnow
 from repository import follow_repository, gift_repository, live_stream_repository, participant_repository
-from services import notification_service, overlay_service, profile_service, realtime_service, videosdk_service, wallet_service
+from services import (
+    notification_service,
+    overlay_service,
+    profile_service,
+    realtime_service,
+    user_service,
+    videosdk_service,
+    wallet_service,
+)
 from services.api_service import ApiError, format_count
 from services.videosdk_service import VideoSdkError
 
@@ -111,10 +119,25 @@ def _queue_viewer_count(stream_id):
     )
 
 
+def _featured_user_id(stream):
+    """The guest the host moved into the big picture, or None (the host is in it)."""
+    if not stream.featured_user_id:
+        return None
+    participant = participant_repository.get_participant(stream.id, stream.featured_user_id)
+    if participant and participant.status == "active" and participant.role == "guest":
+        return stream.featured_user_id
+    return None
+
+
 def _queue_participants(stream_id):
+    stream = live_stream_repository.get_stream(stream_id)
     realtime_service.queue_event(
         "stream:participants",
-        {"stream_id": stream_id, "participants": _participants_payload(stream_id)},
+        {
+            "stream_id": stream_id,
+            "participants": _participants_payload(stream_id),
+            "featured_user_id": _featured_user_id(stream),
+        },
         realtime_service.stream_room(stream_id),
     )
 
@@ -398,6 +421,7 @@ def get_stream_details(stream_id, user_id):
     db.session.commit()
     data = _stream_dict(stream, participant_repository.count_audience(stream.id), is_following)
     data["participants"] = _participants_payload(stream.id)
+    data["featured_user_id"] = _featured_user_id(stream)
     return data
 
 
@@ -590,6 +614,56 @@ def remove_guest(stream_id, guest_id, host_id):
     except VideoSdkError:
         kicked = False  # the guest is removed in our records; the app should also stop their video
     return {"removed_user_id": guest_id, "kicked": kicked}
+
+
+def set_featured(stream_id, host_id, user_id):
+    """Host only: swap a guest into the big picture (user_id), or put the host back (null)."""
+    stream = _get_stream_or_404(stream_id, lock=True)
+    _require_host(stream, host_id)
+    _require_live(stream)
+    if user_id is not None:
+        if isinstance(user_id, bool) or not isinstance(user_id, int):
+            raise ApiError("user_id must be a number or null.", 400)
+        participant = participant_repository.get_participant(stream.id, user_id)
+        if not participant or participant.status != "active" or participant.role != "guest":
+            raise ApiError("This user is not a guest in your live stream.", 404)
+    stream.featured_user_id = user_id
+    _touch_host(stream)
+    _queue_participants(stream.id)
+    db.session.commit()
+    return {"featured_user_id": user_id}
+
+
+def block_from_live(stream_id, target_id, host_id):
+    """Host only: total block of one person. They are taken out of this live now, and from then on the host
+    and that person never see each other (lives, profiles, messages) - the same block as Settings > Blocked."""
+    stream = _get_stream_or_404(stream_id)
+    _require_host(stream, host_id)
+    if target_id == host_id:
+        raise ApiError("You cannot block yourself.", 400)
+    user_service.block_user(host_id, target_id)  # also raises 404 for an unknown user
+
+    stream = _get_stream_or_404(stream_id, lock=True)
+    participant = participant_repository.get_participant(stream.id, target_id)
+    kicked = False
+    if participant and participant.status == "active":
+        was_guest = participant.role == "guest"
+        participant_repository.deactivate_participant(participant, status="removed", role="viewer")
+        participant_repository.cancel_pending_requests(stream.id, target_id)
+        participant_repository.cancel_pending_invites(stream.id, target_id)
+        realtime_service.queue_event("stream:blocked", {"stream_id": stream.id}, realtime_service.user_room(target_id))
+        realtime_service.forget_user(stream.id, target_id)
+        _queue_viewer_count(stream.id)
+        _queue_participants(stream.id)
+        if was_guest:
+            _queue_mute_state(stream.id)
+        db.session.commit()
+        try:
+            videosdk_service.remove_participant(stream.room_id, target_id)
+            kicked = True
+        except VideoSdkError:
+            pass  # the person is out in our records; their app also leaves when it gets stream:blocked
+    return {"blocked_user_id": target_id, "kicked": kicked}
 
 
 # --- Host: invite a viewer to the stage ------------------------------------------
@@ -813,6 +887,7 @@ def verify_stream_member(stream_id, user_id):
         "viewer_count": participant_repository.count_audience(stream.id),
         "like_count": stream.like_count,
         "overlay": _overlay_dict(stream),
+        "featured_user_id": _featured_user_id(stream),
         "muted": participant.role == "guest" and realtime_service.is_muted(stream.id, user_id),
     }
     if participant.role == "host":

@@ -34,6 +34,7 @@ from repository import (
     wallet_repository,
 )
 from services import (
+    app_config_service,
     coin_service,
     exchange_rate_service,
     live_stream_service,
@@ -78,21 +79,15 @@ STREAM_FILTERS = {
 
 # The settings an admin may change. Defaults live in wallet_repository.DEFAULT_SETTINGS.
 SETTING_DEFINITIONS = {
-    "coins_per_flower": {
-        "label": "Coins per flower",
-        "help": "Coins a user pays to buy 1 flower.",
+    "coins_per_diamond_earned": {
+        "label": "Coins of gifts per diamond earned",
+        "help": "Coins' worth of gifts a person must receive to earn 1 diamond.",
         "kind": "int",
         "maximum": 1_000_000,
     },
-    "diamonds_per_flower": {
-        "label": "Diamonds per flower",
-        "help": "Diamonds a user pays to buy 1 flower.",
-        "kind": "int",
-        "maximum": 1_000_000,
-    },
-    "flowers_per_diamond": {
-        "label": "Flowers per diamond",
-        "help": "Flowers a receiver needs to earn 1 diamond.",
+    "diamond_to_coins": {
+        "label": "Coins per diamond (conversion)",
+        "help": "Coins a person gets for 1 diamond when they use diamonds to buy coins or gifts. Keep it at or below the line above.",
         "kind": "int",
         "maximum": 1_000_000,
     },
@@ -370,7 +365,7 @@ def get_user(user_id):
         {
             "bio": profile.bio if profile else None,
             "suspension_reason": user.suspension_reason,
-            "flowers_toward_next_diamond": wallet.diamond_remainder if wallet else 0,
+            "coins_toward_next_diamond": wallet.diamond_remainder if wallet else 0,
             "referral_code": user.referral_code,
             "referred_by": user.referred_by.username if user.referred_by else None,
             "referrals_count": referral_repository.count_referrals(user.id),
@@ -447,6 +442,7 @@ def unsuspend_user(user_id):
 # Live stream reports
 # ===========================================================================
 def _report_dict(report):
+    target = report.reported_user or report.host
     return {
         "id": report.id,
         "stream_id": report.stream_id,
@@ -457,6 +453,9 @@ def _report_dict(report):
         "created_at": iso(report.created_at),
         "reporter": _user_brief(report.reporter),
         "host": dict(_user_brief(report.host), is_active=report.host.is_active),
+        # Who the report is about: the host (a report of the live) or a viewer/guest (reported by the host)
+        "target": dict(_user_brief(target), is_active=target.is_active),
+        "about_host": report.reported_user_id is None,
     }
 
 
@@ -687,6 +686,20 @@ def update_settings(data):
         else:
             raise ApiError(f"Unknown setting: {name}", 400)
 
+    # Diamonds must never buy more coins than they earn, or two accounts could print coins by trading gifts
+    stored = admin_repository.all_settings()
+
+    def current(name):
+        if name in cleaned:
+            return int(cleaned[name])
+        row = stored.get(name)
+        return int(row.value if row else wallet_repository.DEFAULT_SETTINGS[name])
+
+    if current("diamond_to_coins") > current("coins_per_diamond_earned"):
+        raise ApiError(
+            "Coins per diamond (conversion) cannot be higher than the coins of gifts needed to earn a diamond.", 400
+        )
+
     for name, value in cleaned.items():
         wallet_repository.set_setting(name, value)
     db.session.commit()
@@ -696,13 +709,12 @@ def update_settings(data):
 # ===========================================================================
 # Gift items (flower, crown, rocket, ring): the admin sets each one's price
 # ===========================================================================
-def _gift_item_dict(item, coins_per_flower):
+def _gift_item_dict(item):
     return {
         "id": item.id,
         "code": item.code,
         "name": item.name,
-        "flower_cost": item.flower_cost,
-        "coins_cost": item.flower_cost * coins_per_flower,  # what one item is worth in coins
+        "coin_cost": item.coin_cost,
         "is_active": item.is_active,
         "sort_order": item.sort_order,
     }
@@ -710,10 +722,9 @@ def _gift_item_dict(item, coins_per_flower):
 
 def list_gift_items():
     gift_item_repository.ensure_defaults()
-    coins_per_flower = wallet_service.get_setting_int("coins_per_flower")
     return {
-        "coins_per_flower": coins_per_flower,
-        "items": [_gift_item_dict(i, coins_per_flower) for i in gift_item_repository.list_items(only_active=False)],
+        "diamond_to_coins": wallet_service.get_setting_int("diamond_to_coins"),
+        "items": [_gift_item_dict(i) for i in gift_item_repository.list_items(only_active=False)],
     }
 
 
@@ -721,8 +732,8 @@ def update_gift_item(item_id, data):
     item = gift_item_repository.get_item(item_id)
     if not item:
         raise ApiError("Gift item not found.", 404)
-    if "flower_cost" in data:
-        item.flower_cost = _parse_int(data["flower_cost"], "Price (flowers)", 1, 100_000)
+    if "coin_cost" in data:
+        item.coin_cost = _parse_int(data["coin_cost"], "Price (coins)", 1, 1_000_000)
     if "name" in data:
         name = str(data["name"] or "").strip()
         if not 2 <= len(name) <= 40:

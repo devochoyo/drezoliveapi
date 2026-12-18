@@ -2,7 +2,7 @@
 import uuid
 from decimal import Decimal, InvalidOperation
 
-from repository import transaction_repository, wallet_repository
+from repository import gift_stock_repository, transaction_repository, wallet_repository
 from services.api_service import ApiError
 
 
@@ -33,9 +33,8 @@ def get_setting_decimal(name):
 
 def get_rates():
     return {
-        "coins_per_flower": get_setting_int("coins_per_flower"),
-        "flowers_per_diamond": get_setting_int("flowers_per_diamond"),
-        "diamonds_per_flower": get_setting_int("diamonds_per_flower"),
+        "coins_per_diamond_earned": get_setting_int("coins_per_diamond_earned"),
+        "diamond_to_coins": get_setting_int("diamond_to_coins"),
         "usd_per_diamond": str(get_setting_decimal("usd_per_diamond")),
         "max_participants": get_setting_int("max_participants"),
     }
@@ -55,7 +54,7 @@ def wallet_to_dict(wallet):
         "coins": wallet.coins,
         "flowers": wallet.flowers,
         "diamonds": wallet.diamonds,
-        "flowers_toward_next_diamond": wallet.diamond_remainder,
+        "coins_toward_next_diamond": wallet.diamond_remainder,
     }
 
 
@@ -63,7 +62,10 @@ def get_wallet_summary(user_id):
     wallet = wallet_repository.get_wallet(user_id)
     if not wallet:
         raise ApiError("Wallet not found.", 404)
-    return wallet_to_dict(wallet)
+    summary = wallet_to_dict(wallet)
+    # The gifts the person owns: {"flower": 3, "golden_crown": 1}
+    summary["gifts"] = dict(gift_stock_repository.all_for_user(user_id), flower=wallet.flowers)
+    return summary
 
 
 def list_transactions(user_id, page, per_page, asset=None):

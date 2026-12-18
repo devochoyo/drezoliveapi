@@ -3,6 +3,7 @@ from sqlalchemy.exc import IntegrityError
 
 from extensions import db
 from repository import coin_repository, transaction_repository
+from services import diamond_service, wallet_service
 from services.api_service import ApiError
 
 # Default packages. product_id must match the in-app product ids in Google Play Console.
@@ -42,3 +43,20 @@ def spend_coins(wallet, amount, tx_type, reference, description):
         raise ApiError("You do not have enough coins.", 402, "insufficient_coins")
     balance = coin_repository.change_coins(wallet, -amount)
     transaction_repository.create_transaction(wallet.user_id, tx_type, "coins", -amount, balance, reference, description)
+
+
+MAX_DIAMONDS_PER_CONVERSION = 1_000_000
+
+
+def convert_diamonds(user_id, diamonds):
+    """Turns diamonds into coins at the admin's rate (diamond_to_coins coins for each diamond)."""
+    if diamonds > MAX_DIAMONDS_PER_CONVERSION:
+        raise ApiError("That is too many diamonds for one conversion.", 400)
+    wallet = wallet_service.lock_wallets([user_id])[user_id]
+    rate = wallet_service.get_setting_int("diamond_to_coins")
+    reference = wallet_service.new_reference("diamonds_to_coins")
+    coins = diamonds * rate
+    diamond_service.spend_diamonds(wallet, diamonds, "diamonds_to_coins", reference, f"Converted {diamonds} diamonds to coins")
+    add_coins(wallet, coins, "diamonds_to_coins", reference, f"Converted {diamonds} diamonds to coins")
+    db.session.commit()
+    return {"diamonds_spent": diamonds, "coins_received": coins, "wallet": wallet_service.get_wallet_summary(user_id)}

@@ -10,13 +10,16 @@ def get_report(report_id, lock=False):
     return query.first()
 
 
-def get_open_report(stream_id, reporter_id):
-    return LiveReport.query.filter_by(stream_id=stream_id, reporter_id=reporter_id, status="new").first()
+def get_open_report(stream_id, reporter_id, reported_user_id=None):
+    return LiveReport.query.filter_by(
+        stream_id=stream_id, reporter_id=reporter_id, reported_user_id=reported_user_id, status="new"
+    ).first()
 
 
-def create_report(stream_id, reporter_id, host_id, reason, details):
+def create_report(stream_id, reporter_id, host_id, reason, details, reported_user_id=None):
     report = LiveReport(
-        stream_id=stream_id, reporter_id=reporter_id, host_id=host_id, reason=reason, details=details
+        stream_id=stream_id, reporter_id=reporter_id, host_id=host_id, reason=reason, details=details,
+        reported_user_id=reported_user_id,
     )
     db.session.add(report)
     db.session.flush()
@@ -36,8 +39,13 @@ def count_new():
     return LiveReport.query.filter_by(status="new").count()
 
 
-def resolve_open_reports(host_id, status, resolved_at):
-    LiveReport.query.filter_by(host_id=host_id, status="new").update(
-        {"status": status, "resolved_at": resolved_at}, synchronize_session=False
-    )
+def resolve_open_reports(user_id, status, resolved_at):
+    """Closes the waiting reports about this person (as the reported host or as the reported viewer/guest)."""
+    LiveReport.query.filter(
+        LiveReport.status == "new",
+        db.or_(
+            db.and_(LiveReport.reported_user_id.is_(None), LiveReport.host_id == user_id),
+            LiveReport.reported_user_id == user_id,
+        ),
+    ).update({"status": status, "resolved_at": resolved_at}, synchronize_session=False)
     db.session.flush()

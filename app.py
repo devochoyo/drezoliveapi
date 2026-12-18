@@ -7,8 +7,7 @@ from dotenv import load_dotenv
 # Load the root .env file before anything reads os.environ
 load_dotenv()
 
-from flask import Flask, jsonify, request  # noqa: E402
-from sqlalchemy import text  # noqa: E402
+from flask import Flask, request  # noqa: E402
 from werkzeug.exceptions import HTTPException  # noqa: E402
 
 from extensions import db, jwt, migrate, socketio  # noqa: E402
@@ -96,17 +95,6 @@ def create_app():
 
     for blueprint in ALL_BLUEPRINTS:
         app.register_blueprint(blueprint)
-
-    # --- Health check (for load balancers / uptime monitors; no login needed) ---
-    @app.get("/health")
-    def health():
-        try:
-            db.session.execute(text("SELECT 1"))
-        except Exception:
-            db.session.rollback()
-            app.logger.exception("Health check: database unreachable")
-            return jsonify({"status": "unhealthy", "database": "down"}), 503
-        return jsonify({"status": "ok", "database": "up"}), 200
 
     # Ends live streams whose host has been away for 5 minutes
     if os.environ.get("DISABLE_HOST_WATCHDOG", "").strip().lower() not in ("1", "true", "yes"):

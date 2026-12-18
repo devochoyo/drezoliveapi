@@ -20,9 +20,9 @@ from blueprint import (
     wallet_bp,
 )
 from services import (
+    app_config_service,
     auth_service,
     coin_service,
-    flower_service,
     follow_service,
     gift_service,
     live_stream_service,
@@ -307,6 +307,40 @@ def live_report(stream_id):
     return success_response("Report sent.", result, 201)
 
 
+@live_bp.route("/streams/<int:stream_id>/report-user", methods=["POST"])
+@jwt_required()
+def live_report_user(stream_id):
+    data = get_json_body()
+    require_fields(data, ["user_id", "reason", "details"])
+    result = report_service.create_user_report(
+        stream_id, get_current_user_id(), to_positive_int(data["user_id"], "user_id"), data["reason"], data["details"]
+    )
+    return success_response("Report sent.", result, 201)
+
+
+@live_bp.route("/streams/<int:stream_id>/block/<int:user_id>", methods=["POST"])
+@jwt_required()
+def live_block_person(stream_id, user_id):
+    result = live_stream_service.block_from_live(stream_id, user_id, get_current_user_id())
+    return success_response("User blocked.", result)
+
+
+@live_bp.route("/streams/<int:stream_id>/featured", methods=["PUT"])
+@jwt_required()
+def live_set_featured(stream_id):
+    data = get_json_body()
+    if "user_id" not in data:
+        raise ApiError("Missing required field(s): user_id", 400)
+    result = live_stream_service.set_featured(stream_id, get_current_user_id(), data["user_id"])
+    return success_response("Big picture updated.", result)
+
+
+@live_bp.route("/streams/<int:stream_id>/my-earnings", methods=["GET"])
+@jwt_required()
+def live_my_earnings(stream_id):
+    return success_response("Earnings loaded.", gift_service.get_my_earnings(stream_id, get_current_user_id()))
+
+
 @live_bp.route("/streams/<int:stream_id>/heartbeat", methods=["POST"])
 @jwt_required()
 def live_heartbeat(stream_id):
@@ -456,6 +490,12 @@ def wallet_get_rates():
 # ===========================================================================
 # PURCHASES AND GIFTS  /api/v1/purchases/...  and  /api/v1/gifts/...
 # ===========================================================================
+@purchases_bp.route("/app/config", methods=["GET"])
+def app_get_config():
+    # No sign-in needed: the "new version" prompt must also reach people who are not signed in
+    return success_response("Config loaded.", app_config_service.get_public_config())
+
+
 @purchases_bp.route("/purchases/coin-packages", methods=["GET"])
 @jwt_required()
 def purchases_list_coin_packages():
@@ -479,20 +519,29 @@ def purchases_history():
     return success_response("Purchases loaded.", purchase_service.list_purchases(get_current_user_id(), page, per_page))
 
 
-@purchases_bp.route("/purchases/flowers", methods=["POST"])
+@purchases_bp.route("/purchases/coins/from-diamonds", methods=["POST"])
 @jwt_required()
-def purchases_buy_flowers():
+def purchases_coins_from_diamonds():
     data = get_json_body()
-    require_fields(data, ["quantity", "pay_with"])
+    require_fields(data, ["diamonds"])
+    result = coin_service.convert_diamonds(get_current_user_id(), to_positive_int(data["diamonds"], "diamonds"))
+    return success_response("Coins added.", result)
+
+
+@purchases_bp.route("/purchases/gifts", methods=["POST"])
+@jwt_required()
+def purchases_buy_gifts():
+    data = get_json_body()
+    require_fields(data, ["item", "quantity", "pay_with"])
     quantity = to_positive_int(data["quantity"], "quantity")
-    result = flower_service.buy_flowers(get_current_user_id(), quantity, data["pay_with"])
-    return success_response("Flowers purchased.", result)
+    result = gift_service.buy_gifts(get_current_user_id(), data["item"], quantity, data["pay_with"])
+    return success_response("Gifts purchased.", result)
 
 
 @purchases_bp.route("/gifts/items", methods=["GET"])
 @jwt_required()
 def gifts_list_items():
-    return success_response("Gift items loaded.", gift_service.list_items())
+    return success_response("Gift items loaded.", gift_service.list_items(get_current_user_id()))
 
 
 @purchases_bp.route("/gifts/flowers", methods=["POST"])

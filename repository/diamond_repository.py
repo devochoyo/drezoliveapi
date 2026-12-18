@@ -10,6 +10,6 @@ def change_diamonds(wallet, amount):
 
 
 def set_remainder(wallet, remainder):
-    """Flowers received that have not yet formed a whole diamond."""
+    """Coins of gifts received that have not yet formed a whole diamond."""
     wallet.diamond_remainder = remainder
     db.session.flush()

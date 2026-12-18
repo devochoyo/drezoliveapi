@@ -17,16 +17,16 @@ def spend_diamonds(wallet, amount, tx_type, reference, description):
     transaction_repository.create_transaction(wallet.user_id, tx_type, "diamonds", -amount, balance, reference, description)
 
 
-def earn_diamonds_from_flowers(wallet, flowers_received, reference):
-    """Converts received flowers into diamonds (default: 2 flowers = 1 diamond).
+def earn_diamonds_from_coins(wallet, coins_received, reference):
+    """Converts the coin value of received gifts into diamonds (default: 4 coins = 1 diamond).
 
-    Leftover flowers are remembered in wallet.diamond_remainder, so receiving
-    1 flower twice still adds up to 1 diamond. Returns the diamonds credited now.
+    Leftover coins are remembered in wallet.diamond_remainder, so many small gifts still add up
+    to whole diamonds. Returns the diamonds credited now.
     """
-    flowers_per_diamond = wallet_service.get_setting_int("flowers_per_diamond")
-    total = wallet.diamond_remainder + flowers_received
-    diamonds = total // flowers_per_diamond
-    diamond_repository.set_remainder(wallet, total % flowers_per_diamond)
+    coins_per_diamond = wallet_service.get_setting_int("coins_per_diamond_earned")
+    total = wallet.diamond_remainder + coins_received
+    diamonds = total // coins_per_diamond
+    diamond_repository.set_remainder(wallet, total % coins_per_diamond)
     if diamonds > 0:
-        add_diamonds(wallet, diamonds, "diamond_earned", reference, f"Earned from {flowers_received} flowers")
+        add_diamonds(wallet, diamonds, "diamond_earned", reference, f"Earned from gifts worth {coins_received} coins")
     return diamonds
