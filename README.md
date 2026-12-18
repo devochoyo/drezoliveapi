@@ -767,3 +767,7 @@ Notifications: the post's author gets a `post_like` or `post_comment` notificati
 - Suspension (admin Users page or Reports page): the account's live ends, its sockets close, and every request answers `403` with `error_code: "account_suspended"` and `reason`.
 - Admin API: `GET /admin/api/reports?status=new|suspended|dismissed|all`, `POST /admin/api/reports/<id>/dismiss`, `POST /admin/api/users/<id>/suspend` (`{ "reason" }`), `POST /admin/api/users/<id>/unsuspend`. The overview also returns `new_reports`.
 - Deploy: run `flask db upgrade` (new migration `f6a2d9b3c718`).
+
+## Health check
+
+`GET /health` (HEAD also works) returns `200` with `{"success": true, "message": "OK", "data": {"status": "ok"}}`. It needs no sign-in and does not touch the database, so an uptime pinger can call it every few minutes to keep the server awake.

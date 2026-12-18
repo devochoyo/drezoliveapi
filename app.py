@@ -96,6 +96,12 @@ def create_app():
     for blueprint in ALL_BLUEPRINTS:
         app.register_blueprint(blueprint)
 
+    # Health check for uptime pingers (GET or HEAD /health). It never touches the
+    # database or needs a sign-in, so it stays fast and cheap.
+    @app.route("/health", methods=["GET"])
+    def health():
+        return {"success": True, "message": "OK", "data": {"status": "ok"}}, 200
+
     # Ends live streams whose host has been away for 5 minutes
     if os.environ.get("DISABLE_HOST_WATCHDOG", "").strip().lower() not in ("1", "true", "yes"):
         sockets.start_host_watchdog(app)
